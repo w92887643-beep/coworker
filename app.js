@@ -132,7 +132,7 @@ $('#logout').onclick = async () => {
   try { await call('/auth/v1/logout?scope=local', { method: 'POST', token: session.access_token }); } catch { /* 이 기기의 로그인 정보는 아래에서 지운다 */ }
   saveSession(null);
   Object.assign(draft, { memo: '', plan: '', from: null, comment: {}, daily: {} });
-  reportTab = 'mine'; reportDay = 0; teamDate = new Date(); pastWho = '';
+  reportTab = 'mine'; reportDay = 0; teamDate = new Date(); pastWho = ''; searchWord = '';
   location.hash = '';
   showLogin();
 };
@@ -204,6 +204,7 @@ let approvals = [], notices = [], tab = 'wait';
 let links = [], linkSearch = '';
 let events = [];  // 07_일정.sql 적용 전에는 null
 const draft = { memo: '', plan: '', from: null, comment: {}, daily: {} };
+let reads = [];  // 공지 읽음. 10_편의.sql 적용 전에는 null
 let daily = [];  // 일일 보고. 09_보고.sql 적용 전에는 null
 let comments = [];  // 08_과업상세.sql 적용 전에는 null
 let month = new Date(), picked = today(), scope = 'all', loadError = '';
@@ -221,7 +222,7 @@ async function load() {
   if (!me?.active) return;
   // 04_2단계.sql 을 적용하기 전에는 표가 없다(null)
   const optional = (table, order) => selectAll(table, order).catch(e => { if (e.status === 404) return null; throw e; });
-  [approvals, notices, links, events, comments, daily] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc')]);
+  [approvals, notices, links, events, comments, daily, reads] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc'), optional('notice_reads', 'notice_id.desc,user_id.asc')]);
   [projects, tasks, secrets] = await Promise.all([selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
     me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : []]);
@@ -279,14 +280,13 @@ const views = {
     const now = mine.filter(t => t.due <= today());
     const limit = new Date(); limit.setDate(limit.getDate() + 7);
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
-    return head(`${esc(me.name)}님, 안녕하세요`, `${md(today())}`, addButton) +
+    return head(`${esc(me.name)}님, 안녕하세요`, `${md(today())}`, addButton) + searchBox() +
       `<div class="grid">
         ${todayCard()}
         <section class="card"><h2>오늘 할 일 ${now.length}</h2>${list(now.map(taskRow), '오늘까지인 일이 없어요.')}</section>
         <section class="card"><h2>7일 안 마감 ${soon.length}</h2>${list(soon.map(taskRow), '곧 마감인 일이 없어요.')}</section>
         ${approvals ? `<section class="card"><h2>${manager() ? '결재할 것' : '결재 기다림'} ${waiting().length}</h2>${list(waiting().slice(0, 5).map(a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a><span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`), '기다리는 결재가 없어요.')}</section>` : ''}
-        ${notices ? `<section class="card"><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${list(notices.slice(0, 5).map(n => `<li><div class="grow">${esc(n.title)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>
-          ${manager() ? `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>` : ''}</li>`), '새 공지가 없어요.')}</section>` : ''}
+        ${notices ? `<section class="card"><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${list(notices.slice(0, 5).map(noticeRow), '새 공지가 없어요.')}</section>` : ''}
       </div>`;
   }
 };
@@ -573,8 +573,6 @@ const actions = {
       await removeAttachment(a.file_path);
     });
   },
-  addNotice: () => openDialog('공지 쓰기', '올리기', `<div class="group">${required('제목', 'title', '', 100)}
-    <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택"></textarea></label></div>`, async d => { notify('notice', (await write('POST', 'notices', d)).id); }),
   removeNotice(el) {
     const n = notices.find(x => x.id === +el.dataset.id);
     openDialog('공지를 삭제할까요?', '삭제하기', `<p>'${esc(n.title)}' 공지가 지워지고 되돌릴 수 없어요.</p>`, () => write('DELETE', 'notices', undefined, n.id));
@@ -1062,10 +1060,79 @@ actions.attachment = async el => {
   catch (e) { toast(explain(e)); }
 };
 
+// ---------- 공지: 쓰기, 수정, 읽음 확인 ----------
+// reads 가 null 이면 supabase/10_편의.sql 을 아직 적용하지 않은 것이다
+const readBy = (notice, user) => reads.some(r => r.notice_id === notice.id && r.user_id === user);
+
+function noticeRow(n) {
+  let state = '', buttons = '';
+  if (reads) {
+    state = readBy(n, me.id) || n.created_by === me.id ? '' : `<button class="btn btn-quiet" data-act="readNotice" data-id="${n.id}" aria-label="${esc(n.title)} 확인">확인</button>`;
+    if (manager()) {
+      const target = people.filter(p => p.active && p.id !== n.created_by);
+      const unread = target.filter(p => !readBy(n, p.id));
+      if (target.length) state += `<span class="sub">읽음 ${target.length - unread.length} / ${target.length}${unread.length ? ` · 안 읽음: ${esc(unread.map(p => p.name).join(', '))}` : ''}</span>`;
+      buttons = `<button class="btn btn-quiet" data-act="editNotice" data-id="${n.id}" aria-label="${esc(n.title)} 수정">수정</button>`;
+    }
+  }
+  if (manager()) buttons += `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>`;
+  return `<li><div class="grow">${esc(n.title)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>${buttons}${state ? `<div class="wide">${state}</div>` : ''}</li>`;
+}
+
+function noticeDialog(n) {
+  openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? '', 100)}
+    <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택">${esc(n?.body ?? '')}</textarea></label></div>
+    ${n && reads ? '<p class="sub">내용을 바꾸면 다시 확인을 받아요.</p>' : ''}`,
+    async d => {
+      if (n) await write('PATCH', 'notices', d, n.id);
+      else notify('notice', (await write('POST', 'notices', d)).id);
+    });
+}
+
+Object.assign(actions, {
+  addNotice: () => noticeDialog(),
+  editNotice: el => noticeDialog(notices.find(x => x.id === +el.dataset.id)),
+  async readNotice(el) {
+    el.disabled = true;
+    try { await write('POST', 'notice_reads', { notice_id: +el.dataset.id }); }
+    catch (e) { toast(explain(e)); }
+    await reload();
+  },
+});
+
+// ---------- 전체 검색 ----------
+// 이미 불러온 자료에서 찾는다. 볼 수 없는 자료는 서버(RLS)가 처음부터 주지 않는다
+let searchWord = '';
+
+const searchBox = () => `<div class="search-all"><label class="field">전체 검색<input type="search" id="globalSearch" value="${esc(searchWord)}" placeholder="과업, 할 일, 자료, 공지, 댓글, 결재, 보고"></label><div id="searchFound">${searchResults()}</div></div>`;
+
+function searchResults() {
+  const word = searchWord.trim().toLowerCase();
+  if (!word) return '';
+  const has = (...texts) => texts.some(t => String(t ?? '').toLowerCase().includes(word));
+  const item = (kind, title, sub, href) => `<li><div class="grow">${href ? `<a href="${href}">${esc(title)}</a>` : esc(title)}<span class="sub">${esc([kind, sub].filter(Boolean).join(' · '))}</span></div></li>`;
+  const short = text => String(text ?? '').replace(/\s+/g, ' ').slice(0, 80);
+  const hits = [
+    ...projects.filter(p => has(p.name, p.description)).map(p => item('과업', p.name, short(p.description), `#projects/${p.id}`)),
+    ...tasks.filter(t => has(t.title)).map(t => item('할 일', t.title, `${projectOf(t.project_id)} · ${md(t.due)} · ${nameOf(t.assignee)}`, `#projects/${t.project_id}`)),
+    ...(links ?? []).filter(l => has(l.title, l.tags, l.file_name)).map(l => linkRow(l, true)),
+    ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body))),
+    ...(comments ?? []).filter(c => !c.auto && has(c.body)).map(c => item('댓글', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
+    ...(approvals ?? []).filter(a => has(a.title, a.body, a.file_name)).map(a => item(a.week ? '주간 보고' : '결재', a.title, `${nameOf(a.requester)} · ${short(a.body)}`, '#approval')),
+    ...(daily ?? []).filter(r => has(r.body)).map(r => item('일일 보고', `${md(r.day)} ${nameOf(r.author)}`, short(r.body), '#report')),
+    ...(events ?? []).filter(e => has(e.title)).map(e => item('일정', e.title, md(e.start_date), '#schedule')),
+  ];
+  return `<section class="card field"><h2>찾은 것 ${hits.length}</h2>${list(hits.slice(0, 50), '찾는 내용이 없어요.')}${hits.length > 50 ? '<p class="sub">앞의 50건만 보여요. 검색어를 더 적어 주세요.</p>' : ''}</section>`;
+}
+
+main.addEventListener('input', e => {
+  if (e.target.id === 'globalSearch') { searchWord = e.target.value; $('#searchFound').innerHTML = searchResults(); }
+});
+
 // ---------- 백업 (관리자) ----------
 // 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
 // 로그인 비밀번호와 알림 등록 정보는 들어가지 않는다.
-const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments', 'daily_reports'];
+const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments', 'daily_reports', 'notice_reads'];
 const BACKUP_KEY = 'company.lastBackup';
 
 function backupStatus() {
