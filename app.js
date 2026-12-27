@@ -319,6 +319,56 @@ async function refreshView() {
   reload(true);
 }
 
+// ---------- 새 소식: 메뉴의 숫자와 목록의 NEW ----------
+// 화면마다 '어디까지 봤는지'를 이 기기에 적어 둔다. 내가 올린 것은 새 소식이 아니다
+const others = (rows, who) => (rows ?? []).filter(r => r[who] !== me.id);
+const NEWS = {
+  home: () => others(notices, 'created_by').map(n => ['notices', n.id, n.created_at]),
+  schedule: () => others(events, 'created_by').map(e => ['events', e.id, e.created_at]),
+  projects: () => [
+    ...others(tasks, 'created_by').filter(t => t.assignee === me.id).map(t => ['tasks', t.id, t.created_at]),
+    ...others(comments, 'author').filter(c => !c.auto).map(c => ['comments', c.id, c.created_at])],
+  report: () => manager() ? others(daily, 'author').map(r => ['daily_reports', r.id, r.created_at]) : [],
+  // 내가 승인할 요청과, 남이 처리한 내 요청
+  approval: () => (approvals ?? []).flatMap(a => a.requester !== me.id && decidable(a) ? [['approvals', a.id, a.created_at]]
+    : a.requester === me.id && a.decided_by && a.decided_by !== me.id ? [['approvals', a.id, a.decided_at]] : []),
+};
+
+const seenKey = () => `company.seen.${me.id}`;
+const latest = items => items.reduce((max, [, , time]) => Math.max(max, Date.parse(time) || 0), 0);
+function seen() {
+  let kept;
+  try { kept = JSON.parse(localStorage.getItem(seenKey())); } catch { kept = null; }
+  // 처음 쓰는 기기에서는 지금까지의 것을 본 것으로 친다
+  if (!kept && fresh) {
+    kept = Object.fromEntries(Object.entries(NEWS).map(([k, items]) => [k, latest(items())]));
+    localStorage.setItem(seenKey(), JSON.stringify(kept));
+  }
+  return kept;
+}
+function newsOf(name) {
+  const kept = NEWS[name] && seen();
+  return kept ? NEWS[name]().filter(([, , time]) => Date.parse(time) > kept[name]) : [];
+}
+// 시각은 서버가 적은 것끼리만 견준다(기기 시계가 달라도 된다)
+function markSeen(name) {
+  const kept = NEWS[name] && fresh && seen();
+  if (!kept) return;
+  kept[name] = Math.max(kept[name], latest(NEWS[name]()));
+  localStorage.setItem(seenKey(), JSON.stringify(kept));
+}
+// 화면에서 나갈 때 그 화면의 것을 본 것으로 적는다
+let shown = null;
+function trackSeen(name) {
+  if (shown && shown.user === me.id && shown.name !== name) markSeen(shown.name);
+  shown = { user: me.id, name };
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && me?.active && !appBox.hidden) markSeen(page()); });
+
+const NEW_TAG = ' <span class="new">NEW</span>';
+const newTag = (table, id) => Object.keys(NEWS).some(k => newsOf(k).some(x => x[0] === table && x[1] === id)) ? NEW_TAG : '';
+const countTag = n => n ? `<span class="count">${n}</span>` : '';
+
 // ---------- 화면 ----------
 const head = (title, sub, action = '') => `<div class="head"><div><h1>${title}</h1><p>${sub}</p></div>${action}</div>`;
 const addButton = `<button class="btn btn-primary" data-act="addTask">할 일 추가</button>`;
@@ -327,7 +377,7 @@ const list = (items, empty) => items.length ? `<ul class="rows">${items.join('')
 function taskRow(t) {
   const next = t.status === 'wait' ? '시작' : t.status === 'doing' ? '완료' : '다시 열기';
   const late = t.status !== 'done' && t.due < today();
-  return `<li class="task s-${t.status}"><div class="grow">${esc(t.title)}<span class="sub">${esc(projectOf(t.project_id))} · ${md(t.due)} · ${esc(nameOf(t.assignee))}</span></div>
+  return `<li class="task s-${t.status}"><div class="grow">${esc(t.title)}${newTag('tasks', t.id)}<span class="sub">${esc(projectOf(t.project_id))} · ${md(t.due)} · ${esc(nameOf(t.assignee))}</span></div>
     ${late ? '<span class="badge b-check">지연</span>' : ''}<span class="badge ${STATUS[t.status][1]}">${STATUS[t.status][0]}</span>
     ${canEdit(t) ? `<button class="btn btn-quiet step" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
@@ -347,7 +397,7 @@ const views = {
         ${todayCard()}
         <section class="card"><h2>오늘 할 일 ${now.length}</h2>${list(now.map(taskRow), '오늘까지인 일이 없어요.')}</section>
         <section class="card"><h2>7일 안 마감 ${soon.length}</h2>${list(soon.map(taskRow), '곧 마감인 일이 없어요.')}</section>
-        ${approvals ? `<section class="card"><h2>${manager() ? '결재할 것' : '결재 기다림'} ${waiting().length}</h2>${list(waiting().slice(0, 5).map(a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a><span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`), '기다리는 결재가 없어요.')}</section>` : ''}
+        ${approvals ? `<section class="card"><h2>${approver() ? '결재할 것' : '결재 기다림'} ${waiting().length}</h2>${list(waiting().slice(0, 5).map(a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a>${newTag('approvals', a.id)}<span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`), '기다리는 결재가 없어요.')}</section>` : ''}
         ${notices ? `<section class="card"><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${list(notices.slice(0, 5).map(noticeRow), '새 공지가 없어요.')}</section>` : ''}
       </div>`;
   }
@@ -355,7 +405,7 @@ const views = {
 
 Object.assign(views, {
   approval() {
-    const top = `<div class="reading">${head('결재', manager() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', approvals ? '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>' : '')}`;
+    const top = `<div class="reading">${head('결재', manager() || approver() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', approvals ? '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>' : '')}`;
     if (!approvals) return `${top}${stage2Notice()}</div>`;
     const shown = approvals.filter(a => (a.status === 'wait') === (tab === 'wait'));
     return `${top}<div class="toolbar">
@@ -382,18 +432,24 @@ Object.assign(views, {
 });
 
 // 결재 한 건. 휴대폰 목록과 PC 상세 칸이 함께 쓴다
-const approvalItem = a => `<li><div class="grow">${esc(a.title)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
+const approvalItem = a => `<li><div class="grow">${esc(a.title)}${newTag('approvals', a.id)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
-          <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}</div>
+          <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}${noApprover(a) ? `<span class="sub">승인할 사람(직급: ${approverRank(a.requester)})이 지정되지 않았어요. 관리자에게 알려 주세요.</span>` : ''}</div>
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
           ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
           ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`;
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'] };
 const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${APPROVAL[a.status][0]}</span>`;
-// 팀장은 남의 것만, 관리자는 본인 것도 처리한다(실제 제한은 DB 함수가 한다)
-const decidable = a => manager() && a.status === 'wait' && (me.role === 'admin' || a.requester !== me.id);
-const waiting = () => (approvals ?? []).filter(a => a.status === 'wait' && (manager() ? decidable(a) : a.requester === me.id));
+// 결재라인은 권한이 아니라 직급으로 정한다(실제 제한은 DB 함수가 한다)
+// 사원·대리·과장 → 팀장, 팀장 → 대표, 대표 → 바로 승인
+const RANKS = ['대표', '팀장', '과장', '대리', '사원'];
+const approver = () => me.job_title === '팀장' || me.job_title === '대표';
+const approverRank = id => ['팀장', '대표'].includes(people.find(p => p.id === id)?.job_title) ? '대표' : '팀장';
+const canApprove = (p, a) => p.job_title === approverRank(a.requester) && (p.id !== a.requester || p.job_title === '대표');
+const decidable = a => a.status === 'wait' && canApprove(me, a);
+const noApprover = a => a.status === 'wait' && !people.some(p => p.active && canApprove(p, a));
+const waiting = () => (approvals ?? []).filter(a => a.status === 'wait' && (approver() ? decidable(a) : a.requester === me.id));
 const stage2Notice = () => `<p class="sunken">${me.role === 'admin' ? 'supabase/04_2단계.sql 을 먼저 실행해 주세요.' : '아직 준비 중이에요.'}</p>`;
 const monday = (from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ymd(d); };
 function weekWork() {
@@ -505,10 +561,11 @@ function page() {
 
 function render() {
   const p = page();
+  trackSeen(p);
   const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.id));
   $('#who').textContent = `${me.name} · ${ROLES[me.role]}`;
   $('#nav').innerHTML = Object.entries(PAGES)
-    .map(([k, label]) => `${NAV_GROUP[k] ? `<span class="nav-group">${NAV_GROUP[k]}</span>` : ''}<a class="nav-${k}" href="#${k}" ${k === p ? 'aria-current="page"' : ''} ${k === 'more' && ['report', 'admin'].includes(p) ? 'data-inside' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${k === 'approval' && manager() && waiting().length ? `<span class="count">${waiting().length}</span>` : ''}</a>`).join('');
+    .map(([k, label]) => `${NAV_GROUP[k] ? `<span class="nav-group">${NAV_GROUP[k]}</span>` : ''}<a class="nav-${k}" href="#${k}" ${k === p ? 'aria-current="page"' : ''} ${k === 'more' && ['report', 'admin'].includes(p) ? 'data-inside' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${countTag(newsOf(k === 'more' ? 'report' : k).length)}</a>`).join('');
   main.innerHTML = loadError
     ? `<div class="state"><h2>불러오지 못했어요</h2><p>${esc(loadError)}</p><button class="btn btn-primary" data-act="retry">다시 시도하기</button></div>`
     : views[p]();
@@ -741,7 +798,7 @@ Object.assign(actions, {
         <input type="file" id="photo" accept="image/*"><label class="btn" for="photo">사진 고르기</label>
         <button class="btn btn-quiet" type="button" id="nophoto">사진 지우기</button></div></div>` : ''}
       ${group('기본 정보', required('이름', 'name', p.name, 40) + (sqlReady()
-        ? text('부서', 'department', p.department, 40) + text('직급', 'job_title', p.job_title, 40) + text('연락처', 'phone', p.phone, 30, 'tel') : ''))}
+        ? text('부서', 'department', p.department, 40) + `<label class="field">직급(결재라인)<select name="job_title">${[...new Set(['', ...RANKS, p.job_title ?? ''])].map(r => option(r, r || '없음', p.job_title ?? '')).join('')}</select></label>` + text('연락처', 'phone', p.phone, 30, 'tel') : ''))}
       ${group('권한', self ? '' : `<label class="field">권한<select name="role">${Object.entries(ROLES).map(([k, v]) => option(k, v, p.role)).join('')}</select></label>
         ${p.left_on ? '' : `<label class="field">계정<select name="active">${option('true', '사용', String(p.active))}${option('false', '끄기', String(p.active))}</select></label>`}`)}
       ${sqlReady() ? group('관리자만 보는 정보', `<label class="field">입사일<input type="date" name="hired_on" value="${esc(secret?.hired_on ?? '')}"></label>
@@ -818,7 +875,7 @@ const canEditEvent = e => !e.approval_id && (manager() || e.created_by === me.id
 function eventRow(e) {
   const action = canEditEvent(e) ? `<button class="btn btn-quiet" data-act="editEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 수정">수정</button>`
     : e.approval_id && manager() ? `<button class="btn btn-quiet" data-act="removeEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 삭제">삭제</button>` : '';
-  return `<li><div class="grow">${esc(eventTitle(e))}<span class="sub">${esc([period(e.start_date, e.end_date), eventTime(e), e.kind === '휴가' ? '' : whoOf(e) || '팀 전체'].filter(Boolean).join(' · '))}</span></div>
+  return `<li><div class="grow">${esc(eventTitle(e))}${newTag('events', e.id)}<span class="sub">${esc([period(e.start_date, e.end_date), eventTime(e), e.kind === '휴가' ? '' : whoOf(e) || '팀 전체'].filter(Boolean).join(' · '))}</span></div>
     <span class="badge ${EVENT_BADGE[e.kind]}">${e.kind}</span>${action}</li>`;
 }
 
@@ -933,7 +990,7 @@ function commentRow(c, withTask) {
   const task = withTask && !c.auto && tasks.find(t => t.id === c.task_id);
   const meta = [c.author ? nameOf(c.author) : '', when(c.created_at), task && `할 일: ${task.title}`].filter(Boolean).join(' · ');
   const remove = manager() || (!c.auto && c.author === me.id);
-  return `<li><div class="grow"><span class="${c.auto ? 'sub' : 'pre'}">${esc(c.body)}</span><span class="sub">${esc(meta)}</span></div>
+  return `<li><div class="grow"><span class="${c.auto ? 'sub' : 'pre'}">${esc(c.body)}</span>${c.auto ? '' : newTag('comments', c.id)}<span class="sub">${esc(meta)}</span></div>
     ${remove ? `<button class="btn btn-quiet" type="button" data-act="removeComment" data-id="${c.id}" aria-label="${esc(c.body.slice(0, 30))} 삭제">삭제</button>` : ''}</li>`;
 }
 
@@ -948,7 +1005,7 @@ function projectList() {
   return top + tools + `<section class="card field"><ul class="rows">${sorted.map(p => {
     const own = tasks.filter(t => t.project_id === p.id);
     const sub = [`완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, links && `자료 ${links.filter(l => l.project_id === p.id).length}`, comments && `기록 ${comments.filter(c => c.project_id === p.id).length}`].filter(Boolean).join(' · ');
-    return `<li><div class="grow"><a href="#projects/${p.id}">${esc(p.name)}</a><span class="sub">${sub}</span></div>${p.archived ? '<span class="badge b-wait">보관</span>' : ''}</li>`;
+    return `<li><div class="grow"><a href="#projects/${p.id}">${esc(p.name)}</a>${newsOf('projects').some(([table, id]) => (table === 'tasks' ? tasks : comments).find(x => x.id === id)?.project_id === p.id) ? NEW_TAG : ''}<span class="sub">${sub}</span></div>${p.archived ? '<span class="badge b-wait">보관</span>' : ''}</li>`;
   }).join('')}</ul></section>`;
 }
 
@@ -1022,19 +1079,35 @@ const tabButton = (act, value, label, on) => `<button class="btn" data-act="${ac
 const dailyOf = (author, day) => daily.find(r => r.author === author && r.day === day);
 const reportBody = (summary, body) => `<details><summary>${summary}</summary><p class="pre">${esc(body)}</p></details>`;
 
+// 일일 보고의 칸. 저장할 때는 '제목\n내용'을 이어 한 글로 만들고, 고칠 때는 제목으로 다시 나눈다
+const DAILY_PARTS = [['done', '완료한 일'], ['doing', '진행 중인 일'], ['note', '특이사항'], ['plan', '내일 할 일']];
+
 // 그날 끝낸 일과 진행 중인 일을 미리 채워 준다
-function dailyText(day) {
+function dailyNew(day) {
   const mine = tasks.filter(t => t.assignee === me.id);
-  const lines = a => a.map(t => `- ${t.title}`).join('\n') || '- ';
-  return `완료한 일\n${lines(mine.filter(t => t.status === 'done' && t.done_at && ymd(new Date(t.done_at)) === day))}\n\n진행 중인 일\n${lines(mine.filter(t => t.status === 'doing'))}\n\n내일 할 일\n- `.slice(0, 3000);
+  const lines = a => a.map(t => `- ${t.title}`).join('\n').slice(0, 700);
+  return { done: lines(mine.filter(t => t.status === 'done' && t.done_at && ymd(new Date(t.done_at)) === day)), doing: lines(mine.filter(t => t.status === 'doing')), note: '', plan: '' };
 }
+// 제목이 없는 예전 글은 '완료한 일' 칸에 담는다
+function dailyParts(body) {
+  const parts = { done: '', doing: '', note: '', plan: '' };
+  let key = 'done';
+  for (const line of body.split(/\r?\n/)) {
+    const head = DAILY_PARTS.find(([, label]) => line === label);
+    if (head) key = head[0]; else parts[key] += `${line}\n`;
+  }
+  for (const k in parts) { const v = parts[k].trim(); parts[k] = v === '-' || v === '없음' ? '' : v; }
+  return parts;
+}
+const dailyValues = (day, sent) => draft.daily[day] ?? (sent ? dailyParts(sent.body) : dailyNew(day));
+const dailyBody = v => DAILY_PARTS.map(([k, label]) => `${label}\n${v[k].trim() || '없음'}`).join('\n\n');
 
 function dailyCard() {
   const day = ymd(shiftDay(new Date(), -reportDay)), sent = dailyOf(me.id, day);
   return `<section class="card field"><div class="cal-head"><h2>일일 보고</h2>
       <span class="toolbar">${tabButton('reportDay', 0, '오늘', reportDay === 0)}${tabButton('reportDay', 1, '어제', reportDay === 1)}</span></div>
     <p class="sub">${md(day)} · ${sent ? '제출했어요. 고치면 다시 저장돼요.' : '아직 제출하지 않았어요.'}</p>
-    <label class="field">내용<textarea id="daily" rows="10" maxlength="3000">${esc(draft.daily[day] ?? sent?.body ?? dailyText(day))}</textarea></label>
+    ${DAILY_PARTS.map(([k, label]) => `<label class="field">${label}<textarea id="daily-${k}" data-daily="${k}" rows="3" maxlength="700">${esc(dailyValues(day, sent)[k])}</textarea></label>`).join('')}
     <div class="dlg-actions"><button class="btn btn-primary" data-act="sendDaily" data-day="${day}">${sent ? '고쳐서 제출' : '일일 보고 제출'}</button></div></section>`;
 }
 
@@ -1071,7 +1144,7 @@ function teamStatus() {
   const missing = members.filter(p => !found(p));
   const rows = [...missing, ...members.filter(found)].map(p => {
     const r = found(p);
-    return `<li><div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></div>
+    return `<li><div class="grow">${esc(p.name)}${r ? newTag(byDay ? 'daily_reports' : 'approvals', r.id) : ''}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></div>
       ${!r ? '<span class="badge b-check">미제출</span>' : byDay ? '<span class="badge b-done">제출</span>' : approvalBadge(r)}
       ${r ? `<div class="wide">${reportBody('내용 보기', r.body)}</div>` : ''}</li>`;
   });
@@ -1095,7 +1168,7 @@ views.report = () => {
   const top = `<div class="reading">${head('업무보고', esc(me.name))}`;
   if (!daily) return `${top}${me.role === 'admin' ? '<p class="sunken">일일 보고와 팀 현황을 쓰려면 supabase/09_보고.sql 을 먼저 실행해 주세요.</p>' : ''}${weeklyCard()}</div>`;
   const tab = reportTab === 'team' && !manager() ? 'mine' : reportTab;
-  return `${top}<div class="toolbar">${tabButton('reportTab', 'mine', '내 보고', tab === 'mine')}${manager() ? tabButton('reportTab', 'team', '팀 현황', tab === 'team') : ''}${tabButton('reportTab', 'past', '지난 보고', tab === 'past')}</div>
+  return `${top}<div class="toolbar">${tabButton('reportTab', 'mine', '내 보고', tab === 'mine')}${manager() ? tabButton('reportTab', 'team', `팀 현황${newsOf('report').length ? NEW_TAG : ''}`, tab === 'team') : ''}${tabButton('reportTab', 'past', '지난 보고', tab === 'past')}</div>
     ${tab === 'team' ? teamStatus() : tab === 'past' ? pastReports() : dailyCard() + weeklyCard()}</div>`;
 };
 
@@ -1106,8 +1179,10 @@ Object.assign(actions, {
   teamMove(el) { teamDate = shiftDay(teamDate, +el.dataset.v * (teamKind === 'day' ? 1 : 7)); render(); },
   async sendDaily(el) {
     const day = el.dataset.day, sent = dailyOf(me.id, day);
-    const body = (draft.daily[day] ?? sent?.body ?? dailyText(day)).trim();
-    if (!body) return toast('내용을 적어 주세요.');
+    const values = dailyValues(day, sent);
+    if (!DAILY_PARTS.some(([k]) => values[k].trim())) return toast('내용을 적어 주세요.');
+    const body = dailyBody(values);
+    if (body.length > 3000) return toast('내용이 너무 길어요. 조금 줄여 주세요.');
     el.disabled = true;
     try {
       await write(sent ? 'PATCH' : 'POST', 'daily_reports', sent ? { body } : { day, body }, sent?.id);
@@ -1118,7 +1193,10 @@ Object.assign(actions, {
   },
 });
 main.addEventListener('input', e => {
-  if (e.target.id === 'daily') draft.daily[ymd(shiftDay(new Date(), -reportDay))] = e.target.value;
+  const part = e.target.dataset.daily;
+  if (!part) return;
+  const day = ymd(shiftDay(new Date(), -reportDay));
+  draft.daily[day] = { ...dailyValues(day, dailyOf(me.id, day)), [part]: e.target.value };
 });
 main.addEventListener('change', e => { if (e.target.id === 'pastWho') { pastWho = e.target.value; render(); } });
 
@@ -1158,7 +1236,7 @@ function noticeRow(n) {
     }
   }
   if (manager()) buttons += `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>`;
-  return `<li><div class="grow">${esc(n.title)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>${buttons}${state ? `<div class="wide">${state}</div>` : ''}</li>`;
+  return `<li><div class="grow">${esc(n.title)}${newTag('notices', n.id)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>${buttons}${state ? `<div class="wide">${state}</div>` : ''}</li>`;
 }
 
 function noticeDialog(n) {
@@ -1234,7 +1312,7 @@ const pickedOf = (name, rows) => rows.find(r => r.id === picks[name]) ?? rows[0]
 // ----- 과업 화면 아래: 모든 할 일 -----
 const TASK_COLS = [
   ['상태', t => `<span class="badge ${t.status !== 'done' && t.due < today() ? 'b-check' : STATUS[t.status][1]}">${t.status !== 'done' && t.due < today() ? '지연' : STATUS[t.status][0]}</span>`, t => t.status],
-  ['할 일', t => esc(t.title), t => t.title, 'main-col'],
+  ['할 일', t => esc(t.title) + newTag('tasks', t.id), t => t.title, 'main-col'],
   ['과업', t => esc(projectOf(t.project_id)), t => projectOf(t.project_id)],
   ['담당자', t => esc(nameOf(t.assignee)), t => nameOf(t.assignee)],
   ['마감일', t => t.due, t => t.due],
@@ -1256,7 +1334,7 @@ views.projects = () => projectViews() + (isWide() && !currentProject() && projec
 const APPROVAL_COLS = [
   ['상태', a => approvalBadge(a), a => a.status],
   ['종류', a => a.kind, a => a.kind],
-  ['제목', a => esc(a.title), a => a.title, 'main-col'],
+  ['제목', a => esc(a.title) + newTag('approvals', a.id), a => a.title, 'main-col'],
   ['올린 사람', a => esc(nameOf(a.requester)), a => nameOf(a.requester)],
   ['올린 날', a => md(ymd(new Date(a.created_at))), a => a.created_at],
 ];
@@ -1265,7 +1343,7 @@ views.approval = () => {
   if (!isWide() || !approvals) return approvalView();
   const shown = sorted('approvals', APPROVAL_COLS, approvals.filter(a => (a.status === 'wait') === (tab === 'wait')));
   const a = pickedOf('approvals', shown);
-  return head('결재', manager() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>') +
+  return head('결재', manager() || approver() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>') +
     `<div class="toolbar">${['wait', 'closed'].map(v => `<button class="btn" data-act="tab" data-v="${v}" aria-pressed="${tab === v}">${v === 'wait' ? '대기' : '처리됨'} ${approvals.filter(x => (x.status === 'wait') === (v === 'wait')).length}</button>`).join('')}</div>
     <div class="master"><section class="card"><h2>결재 목록 ${shown.length}</h2>${table('approvals', APPROVAL_COLS, shown, a, tab === 'wait' ? '기다리는 결재가 없어요.' : '처리한 결재가 없어요.')}</section>
     ${a ? `<section class="card detail"><h2>내용</h2><ul class="rows">${approvalItem(a)}</ul></section>` : ''}</div>`;
@@ -1286,7 +1364,7 @@ views.more = () => {
   const link = (href, label, value = '') => `<li><a class="more-row" href="#${href}"><span class="grow">${label}</span><span class="sub">${value}</span></a></li>`;
   const press = (id, label) => $(`#${id}`).hidden ? '' : `<li><button class="more-row" data-act="press" data-v="${id}">${label}</button></li>`;
   return `<div class="reading">${head('더보기', `${esc(me.name)} · ${ROLES[me.role]}`)}
-    <section class="card"><ul class="rows">${link('report', '업무보고')}${link('admin', '직원', `${people.filter(p => p.active).length}명`)}</ul></section>
+    <section class="card"><ul class="rows">${link('report', `업무보고${newsOf('report').length ? NEW_TAG : ''}`)}${link('admin', '직원', `${people.filter(p => p.active).length}명`)}</ul></section>
     <section class="card field"><ul class="rows">${press('push', '알림')}${press('change-pw', '비밀번호 변경')}${press('logout', '로그아웃')}</ul></section></div>`;
 };
 
