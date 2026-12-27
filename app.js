@@ -132,7 +132,7 @@ $('#logout').onclick = async () => {
   try { await call('/auth/v1/logout?scope=local', { method: 'POST', token: session.access_token }); } catch { /* 이 기기의 로그인 정보는 아래에서 지운다 */ }
   saveSession(null);
   Object.assign(draft, { memo: '', plan: '', from: null, comment: {}, daily: {} });
-  reportTab = 'mine'; reportDay = 0; teamDate = new Date(); pastWho = ''; searchWord = '';
+  reportTab = 'mine'; reportDay = 0; teamDate = new Date(); pastWho = ''; searchWord = ''; resetLayout();
   location.hash = '';
   showLogin();
 };
@@ -265,9 +265,9 @@ const list = (items, empty) => items.length ? `<ul class="rows">${items.join('')
 function taskRow(t) {
   const next = t.status === 'wait' ? '시작' : t.status === 'doing' ? '완료' : '다시 열기';
   const late = t.status !== 'done' && t.due < today();
-  return `<li><div class="grow">${esc(t.title)}<span class="sub">${esc(projectOf(t.project_id))} · ${md(t.due)} · ${esc(nameOf(t.assignee))}</span></div>
+  return `<li class="task s-${t.status}"><div class="grow">${esc(t.title)}<span class="sub">${esc(projectOf(t.project_id))} · ${md(t.due)} · ${esc(nameOf(t.assignee))}</span></div>
     ${late ? '<span class="badge b-check">지연</span>' : ''}<span class="badge ${STATUS[t.status][1]}">${STATUS[t.status][0]}</span>
-    ${canEdit(t) ? `<button class="btn btn-quiet" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
+    ${canEdit(t) ? `<button class="btn btn-quiet step" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
     ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
 }
@@ -299,12 +299,7 @@ Object.assign(views, {
     return `${top}<div class="toolbar">
         <button class="btn" data-act="tab" data-v="wait" aria-pressed="${tab === 'wait'}">대기 ${approvals.filter(a => a.status === 'wait').length}</button>
         <button class="btn" data-act="tab" data-v="closed" aria-pressed="${tab === 'closed'}">처리됨 ${approvals.filter(a => a.status !== 'wait').length}</button></div>
-      <section class="card">${list(shown.map(a => `<li><div class="grow">${esc(a.title)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
-          ${approvalBadge(a)}
-          <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}</div>
-          ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
-          ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
-          ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`),
+      <section class="card">${list(shown.map(approvalItem),
         tab === 'wait' ? '기다리는 결재가 없어요.' : '처리한 결재가 없어요.')}</section></div>`;
   },
 
@@ -323,6 +318,14 @@ Object.assign(views, {
       </div>`;
   }
 });
+
+// 결재 한 건. 휴대폰 목록과 PC 상세 칸이 함께 쓴다
+const approvalItem = a => `<li><div class="grow">${esc(a.title)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
+          ${approvalBadge(a)}
+          <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}</div>
+          ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
+          ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
+          ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`;
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'] };
 const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${APPROVAL[a.status][0]}</span>`;
@@ -420,9 +423,12 @@ async function shrink(file) {
   return canvas.toDataURL('image/jpeg', 0.8);
 }
 
-const PAGES = { home: '홈', schedule: '일정', report: '업무보고', approval: '결재', projects: '과업', admin: '직원' };
+// more 는 휴대폰에만 보이는 '더보기'. 휴대폰에서는 업무보고와 직원이 그 안에 있다
+const PAGES = { home: '홈', schedule: '일정', projects: '과업', report: '업무보고', approval: '결재', admin: '직원', more: '더보기' };
+const NAV_GROUP = { home: '업무', approval: '관리' };
 // Lucide 아이콘의 경로
 const ICONS = {
+  more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   report: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h8"/>',
   approval: '<path d="M21.8 10A10 10 0 1 1 17 3.3"/><path d="m9 11 3 3L22 4"/>',
   home: '<path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -440,7 +446,7 @@ function render() {
   const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.id));
   $('#who').textContent = `${me.name} · ${ROLES[me.role]}`;
   $('#nav').innerHTML = Object.entries(PAGES)
-    .map(([k, label]) => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${k === 'approval' && manager() && waiting().length ? `<span class="count">${waiting().length}</span>` : ''}</a>`).join('');
+    .map(([k, label]) => `${NAV_GROUP[k] ? `<span class="nav-group">${NAV_GROUP[k]}</span>` : ''}<a class="nav-${k}" href="#${k}" ${k === p ? 'aria-current="page"' : ''} ${k === 'more' && ['report', 'admin'].includes(p) ? 'data-inside' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${k === 'approval' && manager() && waiting().length ? `<span class="count">${waiting().length}</span>` : ''}</a>`).join('');
   main.innerHTML = loadError
     ? `<div class="state"><h2>불러오지 못했어요</h2><p>${esc(loadError)}</p><button class="btn btn-primary" data-act="retry">다시 시도하기</button></div>`
     : views[p]();
@@ -1128,6 +1134,104 @@ function searchResults() {
 main.addEventListener('input', e => {
   if (e.target.id === 'globalSearch') { searchWord = e.target.value; $('#searchFound').innerHTML = searchResults(); }
 });
+
+// ---------- 화면 크기에 따라 다른 모양 ----------
+// 휴대폰(767px 이하)은 아이폰처럼, 그보다 넓으면 PC 업무시스템처럼 보인다. 모양 차이는 대부분 styles.css 에 있고,
+// 여기서는 PC 에만 있는 표·상세 칸·요약 줄과 휴대폰의 '더보기' 를 더한다
+const wideQuery = matchMedia('(min-width: 768px)');
+const isWide = () => wideQuery.matches;
+let picks = {}, sorts = {}, filters = { project: '', who: '', status: '' };
+function resetLayout() { picks = {}; sorts = {}; filters = { project: '', who: '', status: '' }; $('#topSearch').value = ''; }
+
+// 표 하나. cols = [제목, 칸 내용, 정렬 값, 칸 모양]
+function sorted(name, cols, rows) {
+  const s = sorts[name];
+  return s ? [...rows].sort((a, b) => String(cols[s.col][2](a)).localeCompare(String(cols[s.col][2](b)), 'ko') * s.dir) : rows;
+}
+function table(name, cols, rows, picked, empty) {
+  const s = sorts[name];
+  return `<table class="table"><thead><tr>${cols.map((c, i) => `<th aria-sort="${s?.col === i ? (s.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-act="sortBy" data-v="${name}:${i}">${c[0]}${s?.col === i ? (s.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r => `<tr data-act="pickRow" data-v="${name}" data-id="${r.id}" tabindex="0" aria-selected="${r === picked}">${cols.map(c => `<td class="${c[3] ?? ''}">${c[1](r)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}">${empty}</td></tr>`}</tbody></table>`;
+}
+const pickedOf = (name, rows) => rows.find(r => r.id === picks[name]) ?? rows[0];
+
+// ----- 과업 화면 아래: 모든 할 일 -----
+const TASK_COLS = [
+  ['상태', t => `<span class="badge ${t.status !== 'done' && t.due < today() ? 'b-check' : STATUS[t.status][1]}">${t.status !== 'done' && t.due < today() ? '지연' : STATUS[t.status][0]}</span>`, t => t.status],
+  ['할 일', t => esc(t.title), t => t.title, 'main-col'],
+  ['과업', t => esc(projectOf(t.project_id)), t => projectOf(t.project_id)],
+  ['담당자', t => esc(nameOf(t.assignee)), t => nameOf(t.assignee)],
+  ['마감일', t => t.due, t => t.due],
+];
+function taskBoard() {
+  const select = (key, label, options) => `<label>${label}<select data-filter="${key}"><option value="">전체</option>${options.map(([v, l]) => option(v, l, filters[key])).join('')}</select></label>`;
+  const rows = sorted('tasks', TASK_COLS, tasks.filter(t => (!filters.project || String(t.project_id) === filters.project) && (!filters.who || t.assignee === filters.who) && (!filters.status || t.status === filters.status)));
+  const t = pickedOf('tasks', rows);
+  const next = t && (t.status === 'wait' ? '시작' : t.status === 'doing' ? '완료' : '다시 열기');
+  return `<div class="filter">${select('project', '과업', projects.map(p => [String(p.id), p.name]))}${select('who', '담당자', people.map(p => [p.id, p.name]))}${select('status', '상태', Object.entries(STATUS).map(([k, v]) => [k, v[0]]))}</div>
+    <div class="master"><section class="card"><h2>할 일 목록 ${rows.length}</h2>${table('tasks', TASK_COLS, rows, t, '조건에 맞는 할 일이 없어요.')}</section>
+    ${t ? `<section class="card detail"><h2>상세</h2><dl class="info"><dt>할 일</dt><dd>${esc(t.title)}</dd><dt>과업</dt><dd><a href="#projects/${t.project_id}">${esc(projectOf(t.project_id))}</a></dd><dt>담당자</dt><dd>${esc(nameOf(t.assignee))}</dd><dt>마감일</dt><dd>${md(t.due)}</dd><dt>상태</dt><dd>${STATUS[t.status][0]}</dd></dl>
+      <div class="dlg-actions">${comments ? `<button class="btn" data-act="talk" data-id="${t.id}">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}${canEdit(t) ? `<button class="btn" data-act="editTask" data-id="${t.id}">수정</button><button class="btn" data-act="step" data-id="${t.id}">${next}</button>` : ''}</div></section>` : ''}</div>`;
+}
+const projectViews = views.projects;
+views.projects = () => projectViews() + (isWide() && !currentProject() && projects.length ? taskBoard() : '');
+
+// ----- 결재: 표와 상세 칸 -----
+const APPROVAL_COLS = [
+  ['상태', a => approvalBadge(a), a => a.status],
+  ['종류', a => a.kind, a => a.kind],
+  ['제목', a => esc(a.title), a => a.title, 'main-col'],
+  ['올린 사람', a => esc(nameOf(a.requester)), a => nameOf(a.requester)],
+  ['올린 날', a => md(ymd(new Date(a.created_at))), a => a.created_at],
+];
+const approvalView = views.approval;
+views.approval = () => {
+  if (!isWide() || !approvals) return approvalView();
+  const shown = sorted('approvals', APPROVAL_COLS, approvals.filter(a => (a.status === 'wait') === (tab === 'wait')));
+  const a = pickedOf('approvals', shown);
+  return head('결재', manager() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>') +
+    `<div class="toolbar">${['wait', 'closed'].map(v => `<button class="btn" data-act="tab" data-v="${v}" aria-pressed="${tab === v}">${v === 'wait' ? '대기' : '처리됨'} ${approvals.filter(x => (x.status === 'wait') === (v === 'wait')).length}</button>`).join('')}</div>
+    <div class="master"><section class="card"><h2>결재 목록 ${shown.length}</h2>${table('approvals', APPROVAL_COLS, shown, a, tab === 'wait' ? '기다리는 결재가 없어요.' : '처리한 결재가 없어요.')}</section>
+    ${a ? `<section class="card detail"><h2>내용</h2><ul class="rows">${approvalItem(a)}</ul></section>` : ''}</div>`;
+};
+
+// ----- 홈 요약 줄 -----
+const homeView = views.home;
+views.home = () => {
+  if (!isWide()) return homeView();
+  const open = tasks.filter(t => t.status !== 'done' && (manager() || t.assignee === me.id));
+  const kpi = (label, n, href) => `<a class="kpi" href="${href}"><span>${label}</span><strong>${n}</strong></a>`;
+  const bar = `<div class="kpis">${kpi('오늘 마감·지연', open.filter(t => t.due <= today()).length, '#projects')}${kpi('진행 중', open.filter(t => t.status === 'doing').length, '#projects')}${approvals ? kpi(manager() ? '결재할 것' : '결재 기다림', waiting().length, '#approval') : ''}${events ? kpi('오늘 일정', eventsOn(today()).length, '#schedule') : ''}</div>`;
+  return homeView().replace('<div class="grid">', () => `${bar}<div class="grid">`);
+};
+
+// ----- 휴대폰 '더보기' -----
+views.more = () => {
+  const link = (href, label, value = '') => `<li><a class="more-row" href="#${href}"><span class="grow">${label}</span><span class="sub">${value}</span></a></li>`;
+  const press = (id, label) => $(`#${id}`).hidden ? '' : `<li><button class="more-row" data-act="press" data-v="${id}">${label}</button></li>`;
+  return `<div class="reading">${head('더보기', `${esc(me.name)} · ${ROLES[me.role]}`)}
+    <section class="card"><ul class="rows">${link('report', '업무보고')}${link('admin', '직원', `${people.filter(p => p.active).length}명`)}</ul></section>
+    <section class="card field"><ul class="rows">${press('push', '알림')}${press('change-pw', '비밀번호 변경')}${press('logout', '로그아웃')}</ul></section></div>`;
+};
+
+Object.assign(actions, {
+  press: el => $(`#${el.dataset.v}`).click(),
+  sortBy(el) {
+    const [name, col] = el.dataset.v.split(':');
+    sorts[name] = { col: +col, dir: sorts[name]?.col === +col ? -sorts[name].dir : 1 };
+    render();
+  },
+  pickRow(el) { picks[el.dataset.v] = +el.dataset.id; render(); },
+});
+main.addEventListener('change', e => { if (e.target.dataset.filter) { filters[e.target.dataset.filter] = e.target.value; render(); } });
+main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[data-act]')) actions.pickRow(e.target); });
+// 위쪽 검색칸(PC): 홈으로 가서 홈의 검색 결과를 보여 준다
+$('#topSearch').addEventListener('input', e => {
+  searchWord = e.target.value;
+  if (page() !== 'home') location.hash = 'home';
+  else if ($('#searchFound')) { $('#searchFound').innerHTML = searchResults(); $('#globalSearch').value = searchWord; }
+});
+wideQuery.addEventListener('change', () => { if (me?.active && !appBox.hidden) render(); });
 
 // ---------- 백업 (관리자) ----------
 // 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
