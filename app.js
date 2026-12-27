@@ -266,6 +266,7 @@ function taskRow(t) {
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}</li>`;
 }
 
+// 화면마다 함수 하나. 다른 화면은 views-office.js 에서 더한다
 const views = {
   home() {
     const open = tasks.filter(t => t.status !== 'done');
@@ -328,8 +329,10 @@ const views = {
         ${links ? `<details data-id="links-${p.id}"><summary>자료 ${links.filter(l => l.project_id === p.id).length}개</summary>${list(links.filter(l => l.project_id === p.id).map(l => linkRow(l)), '등록한 자료가 없어요.')}
           <button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button></details>` : ''}</section>`;
     }).join('');
-  },
+  }
+};
 
+Object.assign(views, {
   report() {
     const week = monday(), sunday = new Date(`${week}T00:00`); sunday.setDate(sunday.getDate() + 6);
     const top = `<div class="reading">${head('주간 업무보고', `${md(week)} ~ ${md(ymd(sunday))} · ${esc(me.name)}`)}`;
@@ -380,9 +383,10 @@ const views = {
         ${avatar(p)}<div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title, p.phone].filter(Boolean).join(' · ') || ROLES[p.role])}</span></div>
         ${p.active ? '' : `<span class="badge b-check">${p.left_on ? '퇴사' : '꺼짐'}</span>`}<a class="btn" href="#admin/${p.id}">보기</a></li>`).join('')}</ul>
         <p class="sub" id="none" ${shown.some(matches) ? 'hidden' : ''}>찾는 직원이 없어요.</p></section>
+        ${me.role === 'admin' ? `<section class="card field"><h2>백업</h2><p class="sub">${backupStatus()}</p><button class="btn" data-act="backup">백업 내려받기</button></section>` : ''}
       </div>`;
   }
-};
+});
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'] };
 const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${APPROVAL[a.status][0]}</span>`;
@@ -566,6 +570,8 @@ function taskDialog(t) {
   };
 }
 
+// ---------- 버튼 동작 ----------
+// data-act 이름과 같은 함수를 부른다. 직원 동작은 actions-people.js, 백업은 backup.js 에서 더한다
 const actions = {
   async sendReport(el) {
     const week = monday(), sent = approvals.find(a => a.requester === me.id && a.week === week);
@@ -650,7 +656,10 @@ const actions = {
     openDialog('과업 수정', '저장', `<div class="group">${required('과업 이름', 'name', p.name, 100)}
       <label class="field">상태<select name="archived">${option('false', '진행', String(p.archived))}${option('true', '보관', String(p.archived))}</select></label></div>`,
       d => write('PATCH', 'projects', { name: d.name, archived: d.archived === 'true' }, p.id));
-  },
+  }
+};
+
+Object.assign(actions, {
   addPerson: () => openDialog('직원 추가', '추가', `<div class="group">
     ${required('이름', 'name', '', 40)}
     <label class="field">이메일<input type="email" name="email" autocomplete="off" placeholder="입력" required></label>
@@ -724,7 +733,10 @@ const actions = {
       catch { $('#dlg-error').textContent = '이 사진은 읽을 수 없어요. JPG 나 PNG 로 올려 주세요.'; e.target.value = ''; }
       $('#dlg-ok').disabled = false;
     };
-  },
+  }
+});
+
+Object.assign(actions, {
   pick: el => { picked = el.dataset.date; render(); },
   month(el) {
     month = new Date(month.getFullYear(), month.getMonth() + +el.dataset.v, 1);
@@ -733,7 +745,7 @@ const actions = {
   },
   scope: el => { scope = el.dataset.v; render(); },
   retry: reload
-};
+});
 
 main.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
@@ -749,6 +761,60 @@ main.addEventListener('input', e => {
   $('#none').hidden = rows.some(li => !li.hidden);
 });
 addEventListener('hashchange', () => { if (me?.active && !appBox.hidden) reload(); });
+
+// ---------- 백업 (관리자) ----------
+// 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
+// 로그인 비밀번호와 알림 등록 정보는 들어가지 않는다.
+const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links'];
+const BACKUP_KEY = 'company.lastBackup';
+
+function backupStatus() {
+  const last = +localStorage.getItem(BACKUP_KEY);
+  if (!last) return '이 기기에서 백업한 적이 없어요. 일주일에 한 번 받아 두세요.';
+  const days = Math.floor((Date.now() - last) / 864e5);
+  return `마지막 백업: ${days ? `${days}일 전` : '오늘'}${days >= 7 ? ' · 새로 받아 주세요.' : ''}`;
+}
+
+const toBase64 = blob => new Promise((done, fail) => {
+  const reader = new FileReader();
+  reader.onload = () => done(reader.result.slice(reader.result.indexOf(',') + 1));
+  reader.onerror = () => fail(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+async function makeBackup() {
+  const tables = {};
+  for (const name of BACKUP_TABLES) {
+    // 아직 만들지 않은 표는 건너뛴다. 그 밖의 오류는 백업 실패다
+    try { tables[name] = await selectAll(name, 'id.asc'); } catch (e) { if (e.status !== 404) throw e; }
+  }
+  const files = {}, failed = [];
+  for (const link of tables.links ?? []) {
+    if (!link.path) continue;
+    try { files[link.path] = await toBase64(await (await storage('GET', `authenticated/files/${link.path}`)).blob()); }
+    catch { failed.push(link.file_name); }
+  }
+  return { version: 1, created_at: new Date().toISOString(), tables, files, failed };
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+actions.backup = () => openDialog('백업 내려받기', '내려받기',
+  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 공지, 자료와 올린 파일이 파일 하나에 담겨요.</p>
+   <p class="sub">개인정보가 들어 있으니 다른 사람이 볼 수 없는 곳에 보관하세요. 로그인 비밀번호는 담기지 않아요.</p>`,
+  async () => {
+    const data = await makeBackup();
+    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `사내시스템-백업-${today()}.json`);
+    if (data.failed.length) return `백업했지만 파일 ${data.failed.length}개를 받지 못했어요.`;
+    localStorage.setItem(BACKUP_KEY, Date.now());
+    return '백업 파일을 내려받았어요.';
+  });
 
 // ---------- 시작 ----------
 (async () => {
