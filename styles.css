@@ -75,6 +75,16 @@ main { padding: 24px; max-width: 1200px; }
 .rows li:first-child { border-top: 0; }
 .grow { flex: 1; min-width: 150px; }
 .sub { display: block; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+progress { display: block; width: 100%; height: 6px; margin: 6px 0; appearance: none; border: 0; border-radius: var(--radius-full); overflow: hidden; background: var(--fill-strong); }
+progress::-webkit-progress-bar { background: var(--fill-strong); }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
+.stages { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.stages li { padding: 3px 10px; border-radius: var(--radius-full); background: var(--fill); color: var(--text-muted); }
+.stages li.now { background: var(--info-soft); color: var(--info); font-weight: 700; }
+.stages li.done { color: var(--text); }
+.card.current { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stage-grid { margin: 12px 0; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: var(--radius-full); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
 .new { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--radius-full); background: var(--danger-soft); color: var(--danger); font-size: var(--text-xs); font-weight: 700; vertical-align: middle; }
 .b-wait { color: var(--text-muted); background: var(--fill); }
