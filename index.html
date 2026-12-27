@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://lyfugbojstzatyjwrlbs.supabase.co; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>우리 팀 업무</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="auth" class="auth" hidden></div>
+  <div id="app" class="app" hidden>
+    <aside class="side">
+      <strong class="brand">우리 팀 업무</strong>
+      <nav id="nav" aria-label="화면"></nav>
+    </aside>
+    <div>
+      <div class="userbar"><span id="who"></span><button class="btn btn-quiet" id="change-pw" type="button">비밀번호 변경</button><button class="btn btn-quiet" id="logout" type="button">로그아웃</button></div>
+      <main id="main"></main>
+    </div>
+  </div>
+  <dialog id="dialog">
+    <form id="form">
+      <div class="titlebar"><button class="close" type="button" id="dlg-close" aria-label="닫기"></button><h2 id="dlg-title"></h2></div>
+      <div id="dlg-body"></div>
+      <p class="field-error" id="dlg-error" role="alert"></p>
+      <div class="dlg-actions">
+        <button class="btn" type="button" id="dlg-cancel">취소</button>
+        <button class="btn btn-primary" id="dlg-ok"></button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
