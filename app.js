@@ -131,7 +131,8 @@ $('#logout').onclick = async () => {
   try { await pushOff(); } catch { /* 알림 해제에 실패해도 로그아웃은 한다 */ }
   try { await call('/auth/v1/logout?scope=local', { method: 'POST', token: session.access_token }); } catch { /* 이 기기의 로그인 정보는 아래에서 지운다 */ }
   saveSession(null);
-  Object.assign(draft, { memo: '', plan: '', from: null, comment: {} });
+  Object.assign(draft, { memo: '', plan: '', from: null, comment: {}, daily: {} });
+  reportTab = 'mine'; reportDay = 0; teamDate = new Date(); pastWho = '';
   location.hash = '';
   showLogin();
 };
@@ -202,7 +203,8 @@ let secrets = [], search = '';
 let approvals = [], notices = [], tab = 'wait';
 let links = [], linkSearch = '';
 let events = [];  // 07_일정.sql 적용 전에는 null
-const draft = { memo: '', plan: '', from: null, comment: {} };
+const draft = { memo: '', plan: '', from: null, comment: {}, daily: {} };
+let daily = [];  // 일일 보고. 09_보고.sql 적용 전에는 null
 let comments = [];  // 08_과업상세.sql 적용 전에는 null
 let month = new Date(), picked = today(), scope = 'all', loadError = '';
 
@@ -219,7 +221,7 @@ async function load() {
   if (!me?.active) return;
   // 04_2단계.sql 을 적용하기 전에는 표가 없다(null)
   const optional = (table, order) => selectAll(table, order).catch(e => { if (e.status === 404) return null; throw e; });
-  [approvals, notices, links, events, comments] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc')]);
+  [approvals, notices, links, events, comments, daily] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc')]);
   [projects, tasks, secrets] = await Promise.all([selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
     me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : []]);
@@ -290,29 +292,6 @@ const views = {
 };
 
 Object.assign(views, {
-  report() {
-    const week = monday(), sunday = new Date(`${week}T00:00`); sunday.setDate(sunday.getDate() + 6);
-    const top = `<div class="reading">${head('주간 업무보고', `${md(week)} ~ ${md(ymd(sunday))} · ${esc(me.name)}`)}`;
-    if (!approvals) return `${top}${stage2Notice()}</div>`;
-    const sent = approvals.find(a => a.requester === me.id && a.week === week);
-    if (sent && sent.status !== 'no') return `${top}<section class="card"><p>${approvalBadge(sent)}</p><p class="pre">${esc(sent.body)}</p>${sent.note ? `<p class="sunken">의견: ${esc(sent.note)}</p>` : ''}
-      ${sent.status === 'wait' ? `<div class="dlg-actions"><button class="btn" data-act="cancel" data-id="${sent.id}">올린 보고 취소</button></div>` : ''}</section></div>`;
-    // 반려된 보고는 앞서 적은 내용을 다시 채워 준다
-    if (sent && draft.from !== sent.id) {
-      const old = sent.body.match(/\n\n특이사항\n([\s\S]*?)\n\n다음 주 계획\n([\s\S]*)$/);
-      const keep = v => v && v !== '없음' ? v : '';
-      Object.assign(draft, { from: sent.id, memo: draft.memo || keep(old?.[1]), plan: draft.plan || keep(old?.[2]) });
-    }
-    const { done, doing } = weekWork();
-    const items = a => a.length ? `<ul>${a.map(t => `<li>${esc(t.title)} <span class="sub">${esc(projectOf(t.project_id))}</span></li>`).join('')}</ul>` : '<p class="sub">없어요.</p>';
-    return `${top}${sent ? `<p class="sunken">${approvalBadge(sent)} ${esc(sent.note)}</p>` : ''}<section class="card">
-      <h2>이번 주 완료한 일</h2>${items(done)}<h2 class="field">진행 중인 일</h2>${items(doing)}
-      <p class="sub">일정에서 상태를 바꾸면 여기에 자동으로 채워져요.</p>
-      <label class="field">특이사항<textarea id="memo" maxlength="1000">${esc(draft.memo)}</textarea></label>
-      <label class="field">다음 주 계획<textarea id="plan" maxlength="1000">${esc(draft.plan)}</textarea></label>
-      <div class="dlg-actions"><button class="btn btn-primary" data-act="sendReport">${sent ? '다시 올리기' : '보고 올리기'}</button></div></section></div>`;
-  },
-
   approval() {
     const top = `<div class="reading">${head('결재', manager() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', approvals ? '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>' : '')}`;
     if (!approvals) return `${top}${stage2Notice()}</div>`;
@@ -322,7 +301,7 @@ Object.assign(views, {
         <button class="btn" data-act="tab" data-v="closed" aria-pressed="${tab === 'closed'}">처리됨 ${approvals.filter(a => a.status !== 'wait').length}</button></div>
       <section class="card">${list(shown.map(a => `<li><div class="grow">${esc(a.title)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
-          <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}</div>
+          <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}</div>
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
           ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
           ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`),
@@ -351,7 +330,7 @@ const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${APPRO
 const decidable = a => manager() && a.status === 'wait' && (me.role === 'admin' || a.requester !== me.id);
 const waiting = () => (approvals ?? []).filter(a => a.status === 'wait' && (manager() ? decidable(a) : a.requester === me.id));
 const stage2Notice = () => `<p class="sunken">${me.role === 'admin' ? 'supabase/04_2단계.sql 을 먼저 실행해 주세요.' : '아직 준비 중이에요.'}</p>`;
-const monday = () => { const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ymd(d); };
+const monday = (from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ymd(d); };
 function weekWork() {
   const mine = tasks.filter(t => t.assignee === me.id);
   return { done: mine.filter(t => t.status === 'done' && t.done_at && ymd(new Date(t.done_at)) >= monday()), doing: mine.filter(t => t.status === 'doing') };
@@ -553,11 +532,11 @@ const actions = {
       <label class="field">종류<select name="kind">${['휴가', '지출', '검토'].map(k => option(k, k)).join('')}</select></label>
       ${events ? leaveFields() : ''}
       ${required('제목', 'title', '', 100)}
-      <label class="field">내용<textarea name="body" maxlength="4000" required></textarea></label></div>`,
+      <label class="field">내용<textarea name="body" maxlength="4000" required></textarea></label>${attachField('첨부')}</div>`,
       async d => {
         const { leave_from, leave_to, ...body } = d;
         if (events && d.kind === '휴가') { checkLeave(d); Object.assign(body, { leave_from, leave_to }); }
-        notify('approval', (await write('POST', 'approvals', body)).id);
+        notify('approval', (await withAttachment(file => write('POST', 'approvals', { ...body, ...(file && { file_path: file.path, file_name: file.name }) }))).id);
       });
     const kind = $('#dlg-body [name=kind]');
     kind.onchange = () => bindLeave(kind.value === '휴가');
@@ -566,10 +545,14 @@ const actions = {
   resubmit(el) {
     const a = approvalOf(el), leave = !!events && a.kind === '휴가';
     openDialog('다시 올리기', '올리기', `<p class="sub">반려 이유: ${esc(a.note)}</p><div class="group">${leave ? leaveFields(a) : ''}${required('제목', 'title', a.title, 100)}
-      <label class="field">내용<textarea name="body" maxlength="4000" required>${esc(a.body)}</textarea></label></div>`,
+      <label class="field">내용<textarea name="body" maxlength="4000" required>${esc(a.body)}</textarea></label>${attachField(a.file_path ? '첨부 바꾸기' : '첨부')}</div>`,
       async d => {
         if (leave) checkLeave(d);
-        notify('approval', await rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body, ...(leave ? { p_from: d.leave_from, p_to: d.leave_to } : {}) }));
+        notify('approval', await withAttachment(async file => {
+          const id = await rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body, ...(leave ? { p_from: d.leave_from, p_to: d.leave_to } : {}), ...(file && { p_path: file.path, p_name: file.name }) });
+          if (file) await removeAttachment(a.file_path);
+          return id;
+        }));
       });
     if (leave) bindLeave(true);
   },
@@ -585,7 +568,10 @@ const actions = {
   },
   cancel(el) {
     const a = approvalOf(el);
-    openDialog('요청을 취소할까요?', '요청 취소하기', `<p>'${esc(a.title)}' 요청이 지워져요.</p>`, () => write('DELETE', 'approvals', undefined, a.id));
+    openDialog('요청을 취소할까요?', '요청 취소하기', `<p>'${esc(a.title)}' 요청이 지워져요.</p>`, async () => {
+      await write('DELETE', 'approvals', undefined, a.id);
+      await removeAttachment(a.file_path);
+    });
   },
   addNotice: () => openDialog('공지 쓰기', '올리기', `<div class="group">${required('제목', 'title', '', 100)}
     <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택"></textarea></label></div>`, async d => { notify('notice', (await write('POST', 'notices', d)).id); }),
@@ -947,10 +933,139 @@ dialog.addEventListener('click', e => {
   actions.removeComment(el);
 });
 
+// ---------- 업무보고(일일·주간), 팀 제출 현황, 지난 보고, 결재 첨부 ----------
+// daily 가 null 이면 supabase/09_보고.sql 을 아직 적용하지 않은 것이다. 그때는 주간 보고만 보여 준다
+let reportTab = 'mine', reportDay = 0, teamKind = 'day', teamDate = new Date(), pastWho = '';
+
+const shiftDay = (date, days) => { const d = new Date(date); d.setDate(d.getDate() + days); return d; };
+const tabButton = (act, value, label, on) => `<button class="btn" data-act="${act}" data-v="${value}" aria-pressed="${on}">${label}</button>`;
+const dailyOf = (author, day) => daily.find(r => r.author === author && r.day === day);
+const reportBody = (summary, body) => `<details><summary>${summary}</summary><p class="pre">${esc(body)}</p></details>`;
+
+// 그날 끝낸 일과 진행 중인 일을 미리 채워 준다
+function dailyText(day) {
+  const mine = tasks.filter(t => t.assignee === me.id);
+  const lines = a => a.map(t => `- ${t.title}`).join('\n') || '- ';
+  return `완료한 일\n${lines(mine.filter(t => t.status === 'done' && t.done_at && ymd(new Date(t.done_at)) === day))}\n\n진행 중인 일\n${lines(mine.filter(t => t.status === 'doing'))}\n\n내일 할 일\n- `.slice(0, 3000);
+}
+
+function dailyCard() {
+  const day = ymd(shiftDay(new Date(), -reportDay)), sent = dailyOf(me.id, day);
+  return `<section class="card field"><div class="cal-head"><h2>일일 보고</h2>
+      <span class="toolbar">${tabButton('reportDay', 0, '오늘', reportDay === 0)}${tabButton('reportDay', 1, '어제', reportDay === 1)}</span></div>
+    <p class="sub">${md(day)} · ${sent ? '제출했어요. 고치면 다시 저장돼요.' : '아직 제출하지 않았어요.'}</p>
+    <label class="field">내용<textarea id="daily" rows="10" maxlength="3000">${esc(draft.daily[day] ?? sent?.body ?? dailyText(day))}</textarea></label>
+    <div class="dlg-actions"><button class="btn btn-primary" data-act="sendDaily" data-day="${day}">${sent ? '고쳐서 제출' : '일일 보고 제출'}</button></div></section>`;
+}
+
+function weeklyCard() {
+  if (!approvals) return stage2Notice();
+  const week = monday(), sunday = ymd(shiftDay(new Date(`${week}T00:00`), 6));
+  const title = `<h2>주간 보고</h2><p class="sub">${md(week)} ~ ${md(sunday)}</p>`;
+  const sent = approvals.find(a => a.requester === me.id && a.week === week);
+  if (sent && sent.status !== 'no') return `<section class="card field">${title}<p>${approvalBadge(sent)}</p><p class="pre">${esc(sent.body)}</p>${sent.note ? `<p class="sunken">의견: ${esc(sent.note)}</p>` : ''}
+    ${sent.status === 'wait' ? `<div class="dlg-actions"><button class="btn" data-act="cancel" data-id="${sent.id}">올린 보고 취소</button></div>` : ''}</section>`;
+  // 반려된 보고는 앞서 적은 내용을 다시 채워 준다
+  if (sent && draft.from !== sent.id) {
+    const old = sent.body.match(/\n\n특이사항\n([\s\S]*?)\n\n다음 주 계획\n([\s\S]*)$/);
+    const keep = v => v && v !== '없음' ? v : '';
+    Object.assign(draft, { from: sent.id, memo: draft.memo || keep(old?.[1]), plan: draft.plan || keep(old?.[2]) });
+  }
+  const { done, doing } = weekWork();
+  const items = a => a.length ? `<ul>${a.map(t => `<li>${esc(t.title)} <span class="sub">${esc(projectOf(t.project_id))}</span></li>`).join('')}</ul>` : '<p class="sub">없어요.</p>';
+  return `<section class="card field">${title}${sent ? `<p class="sunken">${approvalBadge(sent)} ${esc(sent.note)}</p>` : ''}
+    <h3 class="group-title field">이번 주 완료한 일</h3>${items(done)}<h3 class="group-title field">진행 중인 일</h3>${items(doing)}
+    <p class="sub">일정에서 상태를 바꾸면 여기에 자동으로 채워져요.</p>
+    <label class="field">특이사항<textarea id="memo" maxlength="1000">${esc(draft.memo)}</textarea></label>
+    <label class="field">다음 주 계획<textarea id="plan" maxlength="1000">${esc(draft.plan)}</textarea></label>
+    <div class="dlg-actions"><button class="btn ${daily ? '' : 'btn-primary'}" data-act="sendReport">${sent ? '다시 올리기' : '보고 올리기'}</button></div></section>`;
+}
+
+// 팀장·관리자: 누가 냈고 안 냈는지 한 화면에서 본다
+function teamStatus() {
+  const byDay = teamKind === 'day';
+  const key = byDay ? ymd(teamDate) : monday(teamDate);
+  const found = p => byDay ? dailyOf(p.id, key) : approvals.find(a => a.requester === p.id && a.week === key);
+  // 관리자는 낸 경우에만 목록에 넣는다
+  const members = people.filter(p => p.active && (p.role !== 'admin' || found(p)));
+  const missing = members.filter(p => !found(p));
+  const rows = [...missing, ...members.filter(found)].map(p => {
+    const r = found(p);
+    return `<li><div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></div>
+      ${!r ? '<span class="badge b-check">미제출</span>' : byDay ? '<span class="badge b-done">제출</span>' : approvalBadge(r)}
+      ${r ? `<div class="wide">${reportBody('내용 보기', r.body)}</div>` : ''}</li>`;
+  });
+  return `<div class="toolbar">${tabButton('teamKind', 'day', '일일', byDay)}${tabButton('teamKind', 'week', '주간', !byDay)}</div>
+    <section class="card"><div class="cal-head"><h2>${byDay ? md(key) : `${md(key)} 주`}</h2>
+      <button class="btn btn-quiet" data-act="teamMove" data-v="-1">이전</button><button class="btn btn-quiet" data-act="teamMove" data-v="1">다음</button></div>
+    <p class="sub">미제출 ${missing.length}명 / ${members.length}명</p>${list(rows, '보고할 직원이 없어요.')}</section>`;
+}
+
+function pastReports() {
+  const who = manager() && people.some(p => p.id === pastWho) ? pastWho : me.id;
+  const items = [
+    ...daily.filter(r => r.author === who).map(r => ({ key: r.day, label: `${md(r.day)} 일일 보고`, body: r.body, badge: '' })),
+    ...(approvals ?? []).filter(a => a.requester === who && a.week).map(a => ({ key: a.week, label: `${md(a.week)} 주 주간 보고`, body: a.body, badge: approvalBadge(a) })),
+  ].sort((a, b) => b.key.localeCompare(a.key)).slice(0, 100);
+  return `${manager() ? `<label class="field">직원<select id="pastWho">${people.map(p => option(p.id, p.name, who)).join('')}</select></label>` : ''}
+    <section class="card field">${list(items.map(x => `<li><div class="grow">${reportBody(x.label, x.body)}</div>${x.badge}</li>`), '지난 보고가 없어요.')}</section>`;
+}
+
+views.report = () => {
+  const top = `<div class="reading">${head('업무보고', esc(me.name))}`;
+  if (!daily) return `${top}${me.role === 'admin' ? '<p class="sunken">일일 보고와 팀 현황을 쓰려면 supabase/09_보고.sql 을 먼저 실행해 주세요.</p>' : ''}${weeklyCard()}</div>`;
+  const tab = reportTab === 'team' && !manager() ? 'mine' : reportTab;
+  return `${top}<div class="toolbar">${tabButton('reportTab', 'mine', '내 보고', tab === 'mine')}${manager() ? tabButton('reportTab', 'team', '팀 현황', tab === 'team') : ''}${tabButton('reportTab', 'past', '지난 보고', tab === 'past')}</div>
+    ${tab === 'team' ? teamStatus() : tab === 'past' ? pastReports() : dailyCard() + weeklyCard()}</div>`;
+};
+
+Object.assign(actions, {
+  reportTab: el => { reportTab = el.dataset.v; render(); },
+  reportDay: el => { reportDay = +el.dataset.v; render(); },
+  teamKind: el => { teamKind = el.dataset.v; render(); },
+  teamMove(el) { teamDate = shiftDay(teamDate, +el.dataset.v * (teamKind === 'day' ? 1 : 7)); render(); },
+  async sendDaily(el) {
+    const day = el.dataset.day, sent = dailyOf(me.id, day);
+    const body = (draft.daily[day] ?? sent?.body ?? dailyText(day)).trim();
+    if (!body) return toast('내용을 적어 주세요.');
+    el.disabled = true;
+    try {
+      await write(sent ? 'PATCH' : 'POST', 'daily_reports', sent ? { body } : { day, body }, sent?.id);
+      delete draft.daily[day];
+      toast('일일 보고를 제출했어요.');
+    } catch (e) { toast(explain(e)); }
+    await reload();
+  },
+});
+main.addEventListener('input', e => {
+  if (e.target.id === 'daily') draft.daily[ymd(shiftDay(new Date(), -reportDay))] = e.target.value;
+});
+main.addEventListener('change', e => { if (e.target.id === 'pastWho') { pastWho = e.target.value; render(); } });
+
+// ---------- 결재 첨부 ----------
+// 비공개 'attach' 공간에 '올린 사람/임의의 이름'으로 둔다. 본인과 팀장·관리자만 읽을 수 있다
+const attachField = label => daily ? `<label class="field">${label}<input type="file" id="attach"></label>` : '';
+const removeAttachment = path => path ? storage('DELETE', `attach/${path}`).catch(() => {}) : null;
+// 고른 파일을 올린 뒤 save 를 부른다. 저장에 실패하면 올린 파일은 지운다
+async function withAttachment(save) {
+  const file = $('#attach')?.files[0];
+  if (!file) return save(null);
+  if (file.size > 10 * 1024 * 1024) throw new Error('첨부는 10MB까지 올릴 수 있어요.');
+  const path = `${me.id}/${crypto.randomUUID()}${/\.[a-z0-9]{1,8}$/i.exec(file.name)?.[0].toLowerCase() ?? ''}`;
+  await storage('POST', `attach/${path}`, file, file.type || 'application/octet-stream');
+  try { return await save({ path, name: file.name.slice(-200) }); }
+  catch (e) { await removeAttachment(path); throw e; }
+}
+actions.attachment = async el => {
+  const a = approvalOf(el);
+  try { download(await (await storage('GET', `authenticated/attach/${a.file_path}`)).blob(), a.file_name || 'file'); }
+  catch (e) { toast(explain(e)); }
+};
+
 // ---------- 백업 (관리자) ----------
 // 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
 // 로그인 비밀번호와 알림 등록 정보는 들어가지 않는다.
-const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments'];
+const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments', 'daily_reports'];
 const BACKUP_KEY = 'company.lastBackup';
 
 function backupStatus() {
@@ -979,6 +1094,11 @@ async function makeBackup() {
     try { files[link.path] = await toBase64(await (await storage('GET', `authenticated/files/${link.path}`)).blob()); }
     catch { failed.push(link.file_name); }
   }
+  for (const a of tables.approvals ?? []) {
+    if (!a.file_path) continue;
+    try { files[`attach/${a.file_path}`] = await toBase64(await (await storage('GET', `authenticated/attach/${a.file_path}`)).blob()); }
+    catch { failed.push(a.file_name); }
+  }
   return { version: 1, created_at: new Date().toISOString(), tables, files, failed };
 }
 
@@ -991,7 +1111,7 @@ function download(blob, name) {
 }
 
 actions.backup = () => openDialog('백업 내려받기', '내려받기',
-  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 공지, 일정, 댓글, 자료와 올린 파일이 파일 하나에 담겨요.</p>
+  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 보고, 공지, 일정, 댓글, 자료와 올린 파일·첨부가 파일 하나에 담겨요.</p>
    <p class="sub">개인정보가 들어 있으니 다른 사람이 볼 수 없는 곳에 보관하세요. 로그인 비밀번호는 담기지 않아요.</p>`,
   async () => {
     const data = await makeBackup();
