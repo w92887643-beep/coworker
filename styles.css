@@ -107,6 +107,15 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .day .ev { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 5px; border-radius: 4px; background: var(--info-soft); color: var(--info); }
 .day .dots { display: none; }
 
+/* 일정 종류: 회의, 외근, 휴가, 기타 */
+.day .ev-1 { background: var(--warning-soft); color: var(--warning); }
+.day .ev-2 { background: var(--success-soft); color: var(--success); }
+.day .ev-3 { background: var(--fill); color: var(--text-muted); }
+.card > .group-title { margin-left: 0; }
+.checks label { display: flex; gap: 10px; min-height: 44px; padding: 0 12px; border-top: 0.5px solid var(--line); cursor: pointer; }
+.checks label:first-child { border-top: 0; }
+.checks input { width: 16px; height: 16px; min-height: 0; margin: 0; box-shadow: none; accent-color: var(--accent); }
+
 /* 직원 */
 .avatar { width: 40px; height: 40px; flex: none; border-radius: var(--radius-full); object-fit: cover; display: inline-flex; align-items: center; justify-content: center; background: var(--fill-strong); color: var(--text-muted); font-weight: 600; }
 .avatar.big { width: 96px; height: 96px; font-size: 2rem; }

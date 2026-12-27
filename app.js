@@ -201,6 +201,7 @@ let me, people = [], projects = [], tasks = [];
 let secrets = [], search = '';
 let approvals = [], notices = [], tab = 'wait';
 let links = [], linkSearch = '';
+let events = [];  // 07_일정.sql 적용 전에는 null
 const draft = { memo: '', plan: '', from: null };
 let month = new Date(), picked = today(), scope = 'all', loadError = '';
 
@@ -217,7 +218,7 @@ async function load() {
   if (!me?.active) return;
   // 04_2단계.sql 을 적용하기 전에는 표가 없다(null)
   const optional = (table, order) => selectAll(table, order).catch(e => { if (e.status === 404) return null; throw e; });
-  [approvals, notices, links] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc')]);
+  [approvals, notices, links, events] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc')]);
   [projects, tasks, secrets] = await Promise.all([selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
     me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : []]);
@@ -276,40 +277,12 @@ const views = {
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
     return head(`${esc(me.name)}님, 안녕하세요`, `${md(today())}`, addButton) +
       `<div class="grid">
+        ${todayCard()}
         <section class="card"><h2>오늘 할 일 ${now.length}</h2>${list(now.map(taskRow), '오늘까지인 일이 없어요.')}</section>
         <section class="card"><h2>7일 안 마감 ${soon.length}</h2>${list(soon.map(taskRow), '곧 마감인 일이 없어요.')}</section>
         ${approvals ? `<section class="card"><h2>${manager() ? '결재할 것' : '결재 기다림'} ${waiting().length}</h2>${list(waiting().slice(0, 5).map(a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a><span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`), '기다리는 결재가 없어요.')}</section>` : ''}
         ${notices ? `<section class="card"><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${list(notices.slice(0, 5).map(n => `<li><div class="grow">${esc(n.title)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>
           ${manager() ? `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>` : ''}</li>`), '새 공지가 없어요.')}</section>` : ''}
-      </div>`;
-  },
-
-  schedule() {
-    const y = month.getFullYear(), m = month.getMonth();
-    const shown = tasks.filter(t => scope === 'all' || t.assignee === me.id);
-    const first = new Date(y, m, 1).getDay();
-    const weeks = Math.ceil((first + new Date(y, m + 1, 0).getDate()) / 7);
-    let cells = ['일', '월', '화', '수', '목', '금', '토'].map(d => `<div class="dow">${d}</div>`).join('');
-    for (let i = 0; i < weeks * 7; i++) {
-      const date = new Date(y, m, i - first + 1), key = ymd(date);
-      if (date.getMonth() !== m) { cells += '<div></div>'; continue; }
-      const due = shown.filter(t => t.due === key);
-      cells += `<button class="day ${key === today() ? 'today' : ''}" data-act="pick" data-date="${key}" aria-pressed="${key === picked}" aria-label="${md(key)}, 할 일 ${due.length}건">
-        <span class="num">${date.getDate()}</span>${due.slice(0, 2).map(t => `<span class="ev">${esc(t.title)}</span>`).join('')}
-        ${due.length > 2 ? `<span class="ev">외 ${due.length - 2}건</span>` : ''}${due.length ? `<span class="dots">${due.length}건</span>` : ''}</button>`;
-    }
-    return head('일정', '마감일 기준으로 보여 줍니다', addButton) +
-      `<div class="toolbar">
-        <button class="btn" data-act="scope" data-v="all" aria-pressed="${scope === 'all'}">팀 전체</button>
-        <button class="btn" data-act="scope" data-v="mine" aria-pressed="${scope === 'mine'}">내 할 일</button>
-      </div><div class="split">
-        <section class="card">
-          <div class="cal-head"><h2>${y}년 ${m + 1}월</h2>
-            <button class="btn btn-quiet" data-act="month" data-v="-1">이전</button>
-            <button class="btn btn-quiet" data-act="month" data-v="1">다음</button></div>
-          <div class="cal">${cells}</div>
-        </section>
-        <section class="card"><h2>${md(picked)}</h2>${list(shown.filter(t => t.due === picked).map(taskRow), '이날 마감인 일이 없어요.')}</section>
       </div>`;
   },
 
@@ -363,7 +336,7 @@ Object.assign(views, {
     return `${top}<div class="toolbar">
         <button class="btn" data-act="tab" data-v="wait" aria-pressed="${tab === 'wait'}">대기 ${approvals.filter(a => a.status === 'wait').length}</button>
         <button class="btn" data-act="tab" data-v="closed" aria-pressed="${tab === 'closed'}">처리됨 ${approvals.filter(a => a.status !== 'wait').length}</button></div>
-      <section class="card">${list(shown.map(a => `<li><div class="grow">${esc(a.title)}<span class="sub">${a.kind} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
+      <section class="card">${list(shown.map(a => `<li><div class="grow">${esc(a.title)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
           <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}</div>
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
@@ -589,20 +562,34 @@ const actions = {
     } catch (e) { toast(explain(e)); }
     await reload();
   },
-  addApproval: () => openDialog('결재 요청', '요청하기', `<div class="group">
-    <label class="field">종류<select name="kind">${['휴가', '지출', '검토'].map(k => option(k, k)).join('')}</select></label>
-    ${required('제목', 'title', '', 100)}
-    <label class="field">내용<textarea name="body" maxlength="4000" required></textarea></label></div>`,
-    async d => { notify('approval', (await write('POST', 'approvals', d)).id); }),
+  addApproval() {
+    openDialog('결재 요청', '요청하기', `<div class="group">
+      <label class="field">종류<select name="kind">${['휴가', '지출', '검토'].map(k => option(k, k)).join('')}</select></label>
+      ${events ? leaveFields() : ''}
+      ${required('제목', 'title', '', 100)}
+      <label class="field">내용<textarea name="body" maxlength="4000" required></textarea></label></div>`,
+      async d => {
+        const { leave_from, leave_to, ...body } = d;
+        if (events && d.kind === '휴가') { checkLeave(d); Object.assign(body, { leave_from, leave_to }); }
+        notify('approval', (await write('POST', 'approvals', body)).id);
+      });
+    const kind = $('#dlg-body [name=kind]');
+    kind.onchange = () => bindLeave(kind.value === '휴가');
+    kind.onchange();
+  },
   resubmit(el) {
-    const a = approvalOf(el);
-    openDialog('다시 올리기', '올리기', `<p class="sub">반려 이유: ${esc(a.note)}</p><div class="group">${required('제목', 'title', a.title, 100)}
+    const a = approvalOf(el), leave = !!events && a.kind === '휴가';
+    openDialog('다시 올리기', '올리기', `<p class="sub">반려 이유: ${esc(a.note)}</p><div class="group">${leave ? leaveFields(a) : ''}${required('제목', 'title', a.title, 100)}
       <label class="field">내용<textarea name="body" maxlength="4000" required>${esc(a.body)}</textarea></label></div>`,
-      async d => { notify('approval', await rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body })); });
+      async d => {
+        if (leave) checkLeave(d);
+        notify('approval', await rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body, ...(leave ? { p_from: d.leave_from, p_to: d.leave_to } : {}) }));
+      });
+    if (leave) bindLeave(true);
   },
   approve(el) {
     const a = approvalOf(el);
-    openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p><div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
+    openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p>${a.leave_from ? `<p class="sub">휴가 ${period(a.leave_from, a.leave_to)} · 승인하면 모두의 달력에 표시돼요.</p>` : ''}<div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
       async d => { notify('decision', await rpc('decide_approval', { p_id: a.id, p_ok: true, p_note: d.note })); });
   },
   reject(el) {
@@ -762,10 +749,131 @@ main.addEventListener('input', e => {
 });
 addEventListener('hashchange', () => { if (me?.active && !appBox.hidden) reload(); });
 
+// ---------- 일정: 달력, 회의·외근·휴가 ----------
+// events 가 null 이면 supabase/07_일정.sql 을 아직 적용하지 않은 것이다. 그때는 할 일 마감만 보여 준다
+const EVENT_KINDS = ['회의', '외근', '휴가', '기타'];
+const EVENT_BADGE = { 회의: 'b-doing', 외근: 'b-check', 휴가: 'b-done', 기타: 'b-wait' };
+
+const period = (from, to) => from === to ? md(from) : `${md(from)} ~ ${md(to)}`;
+const eventsOn = key => (events ?? []).filter(e => e.start_date <= key && key <= e.end_date)
+  .sort((a, b) => (a.start_time ?? '').localeCompare(b.start_time ?? ''));
+const whoOf = e => e.attendees.filter(id => people.some(p => p.id === id)).map(nameOf).join(', ');
+const eventTitle = e => e.kind === '휴가' && whoOf(e) ? `${whoOf(e)} 휴가` : e.title;
+const eventTime = e => !e.start_time ? '' : e.end_time ? `${e.start_time.slice(0, 5)}~${e.end_time.slice(0, 5)}` : `${e.start_time.slice(0, 5)}부터`;
+// 승인된 휴가는 고치지 않고, 취소(삭제)만 팀장·관리자가 한다
+const canEditEvent = e => !e.approval_id && (manager() || e.created_by === me.id);
+
+function eventRow(e) {
+  const action = canEditEvent(e) ? `<button class="btn btn-quiet" data-act="editEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 수정">수정</button>`
+    : e.approval_id && manager() ? `<button class="btn btn-quiet" data-act="removeEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 삭제">삭제</button>` : '';
+  return `<li><div class="grow">${esc(eventTitle(e))}<span class="sub">${esc([period(e.start_date, e.end_date), eventTime(e), e.kind === '휴가' ? '' : whoOf(e) || '팀 전체'].filter(Boolean).join(' · '))}</span></div>
+    <span class="badge ${EVENT_BADGE[e.kind]}">${e.kind}</span>${action}</li>`;
+}
+
+// 홈: 오늘 일정과 자리에 없는 사람
+const todayCard = () => events ? `<section class="card"><h2>오늘 일정 ${eventsOn(today()).length}</h2>${list(eventsOn(today()).map(eventRow), '오늘은 잡힌 일정이 없어요.')}</section>` : '';
+
+views.schedule = () => {
+  const y = month.getFullYear(), m = month.getMonth();
+  const mine = scope === 'mine';
+  const shown = tasks.filter(t => !mine || t.assignee === me.id);
+  const visible = e => !mine || !e.attendees.length || e.attendees.includes(me.id) || e.created_by === me.id;
+  const first = new Date(y, m, 1).getDay();
+  const weeks = Math.ceil((first + new Date(y, m + 1, 0).getDate()) / 7);
+  let cells = ['일', '월', '화', '수', '목', '금', '토'].map(d => `<div class="dow">${d}</div>`).join('');
+  for (let i = 0; i < weeks * 7; i++) {
+    const date = new Date(y, m, i - first + 1), key = ymd(date);
+    if (date.getMonth() !== m) { cells += '<div></div>'; continue; }
+    const items = [
+      ...eventsOn(key).filter(visible).map(e => ({ text: eventTitle(e), style: `ev-${EVENT_KINDS.indexOf(e.kind)}` })),
+      ...shown.filter(t => t.due === key).map(t => ({ text: t.title, style: '' })),
+    ];
+    cells += `<button class="day ${key === today() ? 'today' : ''}" data-act="pick" data-date="${key}" aria-pressed="${key === picked}" aria-label="${md(key)}, ${items.length}건">
+      <span class="num">${date.getDate()}</span>${items.slice(0, 2).map(x => `<span class="ev ${x.style}">${esc(x.text)}</span>`).join('')}
+      ${items.length > 2 ? `<span class="ev">외 ${items.length - 2}건</span>` : ''}${items.length ? `<span class="dots">${items.length}건</span>` : ''}</button>`;
+  }
+  const actionsBar = events
+    ? `<div><button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
+    : addButton;
+  const hint = !events && me.role === 'admin' ? '<p class="sunken">회의·외근·휴가 일정을 쓰려면 supabase/07_일정.sql 을 먼저 실행해 주세요.</p>' : '';
+  return head('일정', events ? '일정과 할 일 마감을 함께 보여 줍니다' : '마감일 기준으로 보여 줍니다', actionsBar) + hint +
+    `<div class="toolbar">
+      <button class="btn" data-act="scope" data-v="all" aria-pressed="${!mine}">팀 전체</button>
+      <button class="btn" data-act="scope" data-v="mine" aria-pressed="${mine}">내 것</button>
+    </div><div class="split">
+      <section class="card">
+        <div class="cal-head"><h2>${y}년 ${m + 1}월</h2>
+          <button class="btn btn-quiet" data-act="month" data-v="-1">이전</button>
+          <button class="btn btn-quiet" data-act="month" data-v="1">다음</button></div>
+        <div class="cal">${cells}</div>
+      </section>
+      <section class="card"><h2>${md(picked)}</h2>
+        ${events ? `<h3 class="group-title">일정</h3>${list(eventsOn(picked).filter(visible).map(eventRow), '이날 일정이 없어요.')}<h3 class="group-title field">할 일 마감</h3>` : ''}
+        ${list(shown.filter(t => t.due === picked).map(taskRow), '이날 마감인 일이 없어요.')}</section>
+    </div>`;
+};
+
+function eventDialog(e) {
+  const kinds = EVENT_KINDS.filter(k => manager() || k !== '휴가');
+  const day = page() === 'schedule' ? picked : today();
+  const attending = e?.attendees ?? [];
+  const who = people.filter(p => p.active || attending.includes(p.id));
+  const input = (label, name, type, value, need = '') => `<label class="field">${label}<input type="${type}" name="${name}" value="${esc(value ?? '')}" ${need}></label>`;
+  openDialog(e ? '일정 수정' : '일정 추가', '저장', `<div class="group">
+    <label class="field">종류<select name="kind">${kinds.map(k => option(k, k, e?.kind)).join('')}</select></label>
+    ${required('제목', 'title', e?.title ?? '', 100)}
+    ${input('시작일', 'start_date', 'date', e?.start_date ?? day, 'required')}
+    ${input('끝나는 날', 'end_date', 'date', e?.end_date ?? day, 'required')}
+    ${input('시작 시각', 'start_time', 'time', e?.start_time?.slice(0, 5))}
+    ${input('끝 시각', 'end_time', 'time', e?.end_time?.slice(0, 5))}</div>
+    <h3 class="group-title">참석자 (고르지 않으면 팀 전체)</h3>
+    <div class="group checks">${who.map(p => `<label><input type="checkbox" value="${esc(p.id)}" ${attending.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div>
+    ${e ? '<p><button class="btn btn-danger" type="button" id="remove">삭제</button></p>' : ''}`,
+    async d => {
+      if (d.end_date < d.start_date) throw new Error('끝나는 날이 시작일보다 빨라요.');
+      if (d.end_time && !d.start_time) throw new Error('시작 시각도 적어 주세요.');
+      if (d.end_time && d.start_date === d.end_date && d.end_time < d.start_time) throw new Error('끝 시각이 시작 시각보다 빨라요.');
+      const attendees = [...document.querySelectorAll('#dlg-body .checks input:checked')].map(i => i.value);
+      await write(e ? 'PATCH' : 'POST', 'events', { kind: d.kind, title: d.title.trim(), start_date: d.start_date, end_date: d.end_date, start_time: d.start_time || null, end_time: d.end_time || null, attendees }, e?.id);
+    });
+  const from = $('#dlg-body [name=start_date]'), to = $('#dlg-body [name=end_date]');
+  from.onchange = () => { if (to.value < from.value) to.value = from.value; };
+  const remove = $('#remove');
+  if (remove) remove.onclick = () => { dialog.close(); removeEventDialog(e); };
+}
+
+function removeEventDialog(e) {
+  openDialog('일정을 삭제할까요?', '삭제하기', `<p>'${esc(eventTitle(e))}' 일정(${period(e.start_date, e.end_date)})이 지워지고 되돌릴 수 없어요.</p>
+    ${e.approval_id ? '<p class="sub">결재 기록은 남아요. 다시 올리려면 휴가를 새로 신청해야 해요.</p>' : ''}`, () => write('DELETE', 'events', undefined, e.id));
+}
+
+const eventOf = el => events.find(e => e.id === +el.dataset.id);
+Object.assign(actions, {
+  addEvent: () => eventDialog(),
+  editEvent: el => eventDialog(eventOf(el)),
+  removeEvent: el => removeEventDialog(eventOf(el)),
+});
+
+// ---------- 휴가 신청의 날짜 칸 ----------
+const leaveFields = a => `<label class="field leave">시작일<input type="date" name="leave_from" value="${a?.leave_from ?? ''}"></label>
+  <label class="field leave">끝나는 날<input type="date" name="leave_to" value="${a?.leave_to ?? ''}"></label>`;
+// 휴가일 때만 날짜 칸을 보여 주고 꼭 적게 한다
+function bindLeave(isLeave) {
+  const fields = [...document.querySelectorAll('#dlg-body .leave')];
+  if (!fields.length) return;
+  const [from, to] = fields.map(f => f.querySelector('input'));
+  fields.forEach(f => { f.hidden = !isLeave; f.querySelector('input').required = isLeave; });
+  from.onchange = () => { if (!to.value || to.value < from.value) to.value = from.value; };
+}
+function checkLeave(d) {
+  if (d.leave_to < d.leave_from) throw new Error('끝나는 날이 시작일보다 빨라요.');
+  if ((Date.parse(d.leave_to) - Date.parse(d.leave_from)) / 864e5 > 365) throw new Error('휴가는 1년 안으로 적어 주세요.');
+}
+
 // ---------- 백업 (관리자) ----------
 // 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
 // 로그인 비밀번호와 알림 등록 정보는 들어가지 않는다.
-const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links'];
+const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events'];
 const BACKUP_KEY = 'company.lastBackup';
 
 function backupStatus() {
@@ -806,7 +914,7 @@ function download(blob, name) {
 }
 
 actions.backup = () => openDialog('백업 내려받기', '내려받기',
-  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 공지, 자료와 올린 파일이 파일 하나에 담겨요.</p>
+  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 공지, 일정, 자료와 올린 파일이 파일 하나에 담겨요.</p>
    <p class="sub">개인정보가 들어 있으니 다른 사람이 볼 수 없는 곳에 보관하세요. 로그인 비밀번호는 담기지 않아요.</p>`,
   async () => {
     const data = await makeBackup();
