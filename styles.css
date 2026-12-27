@@ -320,7 +320,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   #nav .tile { width: 26px; height: 26px; background: none; color: inherit; }
   #nav .icon { width: 26px; height: 26px; stroke-width: 1.8; }
   #nav .count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; margin: 0; border-radius: var(--radius-full); background: var(--danger); color: var(--surface); text-align: center; }
-  main { padding: max(12px, env(safe-area-inset-top)) 16px 100px; }
+  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(116px + env(safe-area-inset-bottom)); }
   .head { align-items: flex-end; margin-bottom: 12px; }
   .head > div:first-child { flex: 1; }
   .head > :last-child:not(:first-child) { margin-left: auto; }
@@ -359,7 +359,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .day .num { align-self: center; }
   .day .ev { display: none; }
   .day .dots { display: block; color: var(--info); }
-  #toast { left: 16px; bottom: 84px; text-align: center; }
+  #toast { left: 16px; bottom: calc(100px + env(safe-area-inset-bottom)); text-align: center; }
 
   /* 추천 모양: Framework7 iOS(MIT) 참고 */
   h1 { font-size: 2.125rem; font-weight: 700; }
@@ -376,7 +376,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .search-all input, #search, #linkSearch { border-radius: 999px; padding: 0 16px; min-height: 40px; }
   .toolbar { border-radius: 999px; padding: 3px; }
   .toolbar .btn, .toolbar .btn[aria-pressed="true"] { border-radius: 999px; }
-  #nav { left: 12px; right: 12px; bottom: max(10px, env(safe-area-inset-bottom)); padding: 4px; border: 0; border-radius: 999px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.16); }
+  #nav { left: 12px; right: 12px; bottom: max(24px, calc(env(safe-area-inset-bottom) + 8px)); padding: 4px; border: 0; border-radius: 999px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.16); }
   #nav a { border-radius: 999px; }
   #nav a[aria-current="page"], #nav a[data-inside] { background: var(--tint); }
   #nav .count { top: 1px; }

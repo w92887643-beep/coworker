@@ -14,7 +14,12 @@ let session = JSON.parse(localStorage.getItem(SESSION) || 'null');
 const saveSession = s => {
   session = s;
   s ? localStorage.setItem(SESSION, JSON.stringify(s)) : localStorage.removeItem(SESSION);
+  if (!s) { localStorage.removeItem(CACHE); fresh = false; loading = null; }
 };
+const CACHE = 'company.cache';  // 다음에 열 때 먼저 보여 줄 자료. 로그아웃하면 지운다
+let loadSeq = 0;        // 저장보다 먼저 시작한 불러오기 결과는 버린다
+let needServer = false; // 저장 결과를 화면 자료에 바로 반영하지 못한 때
+let fresh = false, loading = null; // 서버에서 자료를 다 받았는지, 지금 받는 중인 요청
 
 async function call(path, { method = 'GET', body, token, prefer } = {}) {
   const headers = { apikey: KEY, 'Content-Type': 'application/json' };
@@ -58,6 +63,8 @@ async function selectAll(table, order) {
 async function write(method, table, body, id) {
   const rows = await api(`/rest/v1/${table}${id != null ? `?id=eq.${id}` : ''}`, { method, body, prefer: 'return=representation' });
   if (!rows?.length) throw new Error('권한이 없거나 이미 삭제된 항목이에요.');
+  loadSeq++;
+  patch(method, table, rows[0], id);
   return rows[0];
 }
 
@@ -70,6 +77,7 @@ const explain = e => {
 
 // 직원 추가·삭제는 비밀 키가 필요해 서버 함수(supabase/functions/staff-admin)가 한다
 async function staffAdmin(body) {
+  needServer = true;
   try {
     return await api('/functions/v1/staff-admin', { method: 'POST', body });
   } catch (e) {
@@ -215,20 +223,63 @@ const canDelete = t => manager() || (t.assignee === me.id && t.created_by === me
 const nameOf = id => people.find(p => p.id === id)?.name ?? '알 수 없음';
 const projectOf = id => projects.find(p => p.id === id)?.name ?? '';
 
+// 방금 저장한 행을 서버를 다시 읽기 전에 화면 자료에 반영한다. 순서는 뒤이은 불러오기가 맞춘다
+function patch(method, table, row, id) {
+  const list = { tasks, projects, approvals, notices, links, events, comments, daily_reports: daily, notice_reads: reads, profiles: people }[table];
+  if (!list) return;
+  const at = list.findIndex(x => x.id === id);
+  if (method === 'DELETE') { if (at >= 0) list.splice(at, 1); }
+  else if (method === 'PATCH') { if (at >= 0) Object.assign(list[at], row); }
+  else ['tasks', 'projects', 'events'].includes(table) ? list.push(row) : list.unshift(row);
+}
+
 async function load() {
+  const seq = ++loadSeq;
   const myId = session.user.id;
-  people = await selectAll('profiles', 'name.asc,id.asc');
-  me = people.find(p => p.id === myId);
-  if (!me?.active) return;
+  const profiles = selectAll('profiles', 'name.asc,id.asc');
+  // 처음에는 승인된 직원인지부터 본다. 그 뒤에는 모든 표를 한꺼번에 받는다
+  if (me?.id !== myId || !me.active) {
+    people = await profiles;
+    me = people.find(p => p.id === myId);
+    if (!me?.active) return;
+  }
   // 04_2단계.sql 을 적용하기 전에는 표가 없다(null)
   const optional = (table, order) => selectAll(table, order).catch(e => { if (e.status === 404) return null; throw e; });
-  [approvals, notices, links, events, comments, daily, reads] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc'), optional('notice_reads', 'notice_id.desc,user_id.asc')]);
-  [projects, tasks, secrets] = await Promise.all([selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
+  const got = await Promise.all([profiles,
+    optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc'), optional('notice_reads', 'notice_id.desc,user_id.asc'),
+    selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
     me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : []]);
+  if (seq !== loadSeq || session?.user.id !== myId) return;
+  [people, approvals, notices, links, events, comments, daily, reads, projects, tasks, secrets] = got;
+  me = people.find(p => p.id === myId);
+  fresh = true;
+  remember();
+}
+
+// 개인정보 칸(profile_private)은 두지 않는다
+function remember() {
+  try { localStorage.setItem(CACHE, JSON.stringify({ v: 1, id: me.id, data: [people, approvals, notices, links, events, comments, daily, reads, projects, tasks] })); }
+  catch { localStorage.removeItem(CACHE); }
+}
+function recall() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(CACHE));
+    if (kept?.v !== 1 || kept.id !== session.user.id) return false;
+    [people, approvals, notices, links, events, comments, daily, reads, projects, tasks] = kept.data;
+    me = people.find(p => p.id === kept.id);
+    return !!me?.active;
+  } catch { return false; }
 }
 
 async function start() {
+  // 지난번에 받은 자료가 있으면 먼저 보여 주고, 새 자료는 뒤에서 받는다
+  if (recall()) {
+    authBox.hidden = true;
+    appBox.hidden = false;
+    render();
+    return reload(true);
+  }
   authScreen('불러오는 중', '<div class="skeleton"></div>'.repeat(3));
   try {
     await load();
@@ -251,10 +302,21 @@ async function start() {
   render();
 }
 
-async function reload() {
-  try { await load(); loadError = ''; } catch (e) { loadError = explain(e); }
+// quiet: 화면은 이미 그려 두었으니 자료가 달라졌을 때만 다시 그린다
+const snapshot = () => JSON.stringify([people, projects, tasks, secrets, approvals, notices, links, events, comments, daily, reads, loadError]);
+async function reload(quiet) {
+  const before = quiet === true && snapshot();
+  try { await (loading = load()); loadError = ''; } catch (e) { loadError = explain(e); }
   if (!session) return;
-  me?.active ? render() : start();
+  if (!me?.active) return start();
+  if (before !== snapshot()) render();
+}
+
+// 저장한 뒤: 가진 자료로 바로 그리고 뒤에서 맞춘다. 서버에서만 알 수 있는 결과면 기다린다
+async function refreshView() {
+  if (needServer) { needServer = false; return reload(); }
+  render();
+  reload(true);
 }
 
 // ---------- 화면 ----------
@@ -338,7 +400,7 @@ function weekWork() {
   const mine = tasks.filter(t => t.assignee === me.id);
   return { done: mine.filter(t => t.status === 'done' && t.done_at && ymd(new Date(t.done_at)) >= monday()), doing: mine.filter(t => t.status === 'doing') };
 }
-const rpc = (name, body) => api(`/rest/v1/rpc/${name}`, { method: 'POST', body });
+const rpc = (name, body) => { needServer = true; loadSeq++; return api(`/rest/v1/rpc/${name}`, { method: 'POST', body }); };
 const approvalOf = el => approvals.find(a => a.id === +el.dataset.id);
 
 // 주소는 http, https 만 누를 수 있게 한다
@@ -467,15 +529,18 @@ function openDialog(title, ok, body, onSubmit) {
 }
 form.onsubmit = async e => {
   e.preventDefault();
-  $('#dlg-ok').disabled = true;
+  const ok = $('#dlg-ok'), label = ok.textContent;
+  ok.disabled = true;
+  ok.textContent = '저장 중…';
   try {
     const message = await submit(Object.fromEntries(new FormData(form)));
     dialog.close();
-    await reload();
+    await refreshView();
     toast(typeof message === 'string' ? message : '저장했어요.');
   } catch (err) {
     $('#dlg-error').textContent = explain(err);
-    $('#dlg-ok').disabled = false;
+    ok.textContent = label;
+    ok.disabled = false;
   }
 };
 $('#dlg-cancel').onclick = $('#dlg-close').onclick = () => dialog.close();
@@ -531,7 +596,7 @@ const actions = {
       Object.assign(draft, { memo: '', plan: '', from: null });
       toast('보고를 올렸어요.');
     } catch (e) { toast(explain(e)); }
-    await reload();
+    await refreshView();
   },
   addApproval() {
     openDialog('결재 요청', '요청하기', `<div class="group">
@@ -588,10 +653,14 @@ const actions = {
   editTask: el => taskDialog(tasks.find(t => t.id === +el.dataset.id)),
   async step(el) {
     const t = tasks.find(x => x.id === +el.dataset.id);
-    el.disabled = true;
-    try { await write('PATCH', 'tasks', { status: t.status === 'wait' ? 'doing' : t.status === 'doing' ? 'done' : 'doing' }, t.id); }
-    catch (e) { toast(explain(e)); }
-    await reload();
+    // 누르는 즉시 바꿔 보여 주고, 저장에 실패하면 되돌린다
+    const before = t.status, status = before === 'wait' ? 'doing' : before === 'doing' ? 'done' : 'doing';
+    t.status = status;
+    loadSeq++;
+    render();
+    try { await write('PATCH', 'tasks', { status }, t.id); }
+    catch (e) { t.status = before; toast(explain(e)); }
+    await refreshView();
   },
   async download(el) {
     const l = linkOf(el);
@@ -710,9 +779,15 @@ Object.assign(actions, {
   retry: reload
 });
 
-main.addEventListener('click', e => {
+main.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]');
-  if (el) actions[el.dataset.act](el);
+  if (!el) return;
+  // 지난번 자료를 보여 주는 동안에는 새 자료가 온 뒤에 처리한다. 빈 칸을 저장해 덮어쓰지 않기 위해서다
+  if (!fresh && el.dataset.act !== 'retry') {
+    for (let current; loading && loading !== current;) await (current = loading).catch(() => {});
+    if (!fresh) return toast('최신 자료를 받지 못했어요. 인터넷 연결을 확인해 주세요.');
+  }
+  actions[el.dataset.act](el);
 });
 main.addEventListener('input', e => {
   if (e.target.id === 'memo' || e.target.id === 'plan') draft[e.target.id] = e.target.value;
@@ -723,7 +798,8 @@ main.addEventListener('input', e => {
   rows.forEach(li => li.hidden = !li.dataset.find.includes(search.trim().toLowerCase()));
   $('#none').hidden = rows.some(li => !li.hidden);
 });
-addEventListener('hashchange', () => { if (me?.active && !appBox.hidden) reload(); });
+// 메뉴를 누르면 가진 자료로 바로 그리고, 새 자료는 뒤에서 받는다
+addEventListener('hashchange', () => { if (me?.active && !appBox.hidden) { render(); reload(true); } });
 
 // ---------- 일정: 달력, 회의·외근·휴가 ----------
 // events 가 null 이면 supabase/07_일정.sql 을 아직 적용하지 않은 것이다. 그때는 할 일 마감만 보여 준다
@@ -924,7 +1000,7 @@ Object.assign(actions, {
       await addComment({ project_id: id, body: draft.comment[id] ?? '' });
       delete draft.comment[id];
     } catch (e) { toast(explain(e)); }
-    await reload();
+    await refreshView();
   },
   removeComment: el => removeCommentDialog(comments.find(c => c.id === +el.dataset.id)),
 });
@@ -1038,7 +1114,7 @@ Object.assign(actions, {
       delete draft.daily[day];
       toast('일일 보고를 제출했어요.');
     } catch (e) { toast(explain(e)); }
-    await reload();
+    await refreshView();
   },
 });
 main.addEventListener('input', e => {
@@ -1102,7 +1178,7 @@ Object.assign(actions, {
     el.disabled = true;
     try { await write('POST', 'notice_reads', { notice_id: +el.dataset.id }); }
     catch (e) { toast(explain(e)); }
-    await reload();
+    await refreshView();
   },
 });
 
