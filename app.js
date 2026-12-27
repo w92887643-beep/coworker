@@ -131,7 +131,7 @@ $('#logout').onclick = async () => {
   try { await pushOff(); } catch { /* 알림 해제에 실패해도 로그아웃은 한다 */ }
   try { await call('/auth/v1/logout?scope=local', { method: 'POST', token: session.access_token }); } catch { /* 이 기기의 로그인 정보는 아래에서 지운다 */ }
   saveSession(null);
-  Object.assign(draft, { memo: '', plan: '', from: null });
+  Object.assign(draft, { memo: '', plan: '', from: null, comment: {} });
   location.hash = '';
   showLogin();
 };
@@ -202,7 +202,8 @@ let secrets = [], search = '';
 let approvals = [], notices = [], tab = 'wait';
 let links = [], linkSearch = '';
 let events = [];  // 07_일정.sql 적용 전에는 null
-const draft = { memo: '', plan: '', from: null };
+const draft = { memo: '', plan: '', from: null, comment: {} };
+let comments = [];  // 08_과업상세.sql 적용 전에는 null
 let month = new Date(), picked = today(), scope = 'all', loadError = '';
 
 const manager = () => me.role === 'admin' || me.role === 'lead';
@@ -218,7 +219,7 @@ async function load() {
   if (!me?.active) return;
   // 04_2단계.sql 을 적용하기 전에는 표가 없다(null)
   const optional = (table, order) => selectAll(table, order).catch(e => { if (e.status === 404) return null; throw e; });
-  [approvals, notices, links, events] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc')]);
+  [approvals, notices, links, events, comments] = await Promise.all([optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc')]);
   [projects, tasks, secrets] = await Promise.all([selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
     me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : []]);
@@ -264,7 +265,8 @@ function taskRow(t) {
   return `<li><div class="grow">${esc(t.title)}<span class="sub">${esc(projectOf(t.project_id))} · ${md(t.due)} · ${esc(nameOf(t.assignee))}</span></div>
     ${late ? '<span class="badge b-check">지연</span>' : ''}<span class="badge ${STATUS[t.status][1]}">${STATUS[t.status][0]}</span>
     ${canEdit(t) ? `<button class="btn btn-quiet" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
-    <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}</li>`;
+    <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
+    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
 }
 
 // 화면마다 함수 하나. 다른 화면은 views-office.js 에서 더한다
@@ -284,24 +286,6 @@ const views = {
         ${notices ? `<section class="card"><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${list(notices.slice(0, 5).map(n => `<li><div class="grow">${esc(n.title)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>
           ${manager() ? `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>` : ''}</li>`), '새 공지가 없어요.')}</section>` : ''}
       </div>`;
-  },
-
-  projects() {
-    const add = manager() ? '<button class="btn btn-primary" data-act="addProject">과업 추가</button>' : '';
-    const sorted = [...projects].sort((a, b) => a.archived - b.archived);
-    if (!sorted.length) return head('과업', '할 일과 자료를 묶는 단위입니다') + `<div class="state"><h2>등록된 과업이 없어요</h2><p>${manager() ? '과업을 먼저 만들면 할 일을 넣을 수 있어요.' : '팀장이나 관리자가 과업을 만들면 여기에 보여요.'}</p>${add}</div>`;
-    const tools = links
-      ? `<label class="field">자료 검색<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="제목이나 태그"></label><div id="found">${found()}</div>`
-      : me.role === 'admin' ? '<p class="sunken">자료 링크를 쓰려면 supabase/05_3단계.sql 을 먼저 실행해 주세요.</p>' : '';
-    return head('과업', '할 일과 자료를 묶는 단위입니다', add) + tools + sorted.map(p => {
-      const own = tasks.filter(t => t.project_id === p.id);
-      return `<section class="card field"><div class="cal-head"><h2>${esc(p.name)}</h2>
-        ${p.archived ? '<span class="badge b-wait">보관</span>' : ''}<span class="sub">완료 ${own.filter(t => t.status === 'done').length} / ${own.length}</span>
-        ${manager() ? `<button class="btn btn-quiet" data-act="editProject" data-id="${p.id}">수정</button>` : ''}</div>
-        <details data-id="${p.id}"><summary>할 일 보기</summary>${list(own.map(taskRow), '아직 할 일이 없어요.')}</details>
-        ${links ? `<details data-id="links-${p.id}"><summary>자료 ${links.filter(l => l.project_id === p.id).length}개</summary>${list(links.filter(l => l.project_id === p.id).map(l => linkRow(l)), '등록한 자료가 없어요.')}
-          <button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button></details>` : ''}</section>`;
-    }).join('');
   }
 };
 
@@ -527,7 +511,7 @@ function taskDialog(t) {
   const who = manager() ? people.filter(p => p.active || p.id === t?.assignee) : [me];
   openDialog(t ? '할 일 수정' : '할 일 추가', '저장', `<div class="group">
     ${required('할 일', 'title', t?.title ?? '', 200)}
-    <label class="field">과업<select name="project_id">${open.map(p => option(p.id, p.name, t?.project_id)).join('')}</select></label>
+    <label class="field">과업<select name="project_id">${open.map(p => option(p.id, p.name, t?.project_id ?? currentProject()?.id)).join('')}</select></label>
     <label class="field">담당자<select name="assignee">${who.map(p => option(p.id, p.name, t?.assignee ?? me.id)).join('')}</select></label>
     <label class="field">마감일<input type="date" name="due" value="${t?.due ?? (page() === 'schedule' ? picked : today())}" required></label>
     <label class="field">상태<select name="status">${Object.entries(STATUS).map(([k, [label]]) => option(k, label, t?.status ?? 'wait')).join('')}</select></label></div>
@@ -545,6 +529,8 @@ function taskDialog(t) {
 
 // ---------- 버튼 동작 ----------
 // data-act 이름과 같은 함수를 부른다. 직원 동작은 actions-people.js, 백업은 backup.js 에서 더한다
+// 설명 칸은 08_과업상세.sql 을 적용한 뒤에만 보인다
+const descriptionField = value => comments ? `<label class="field">설명<textarea name="description" maxlength="2000" placeholder="선택">${esc(value ?? '')}</textarea></label>` : '';
 const actions = {
   async sendReport(el) {
     const week = monday(), sent = approvals.find(a => a.requester === me.id && a.week === week);
@@ -637,12 +623,12 @@ const actions = {
       await write('DELETE', 'links', undefined, l.id);
     });
   },
-  addProject: () => openDialog('과업 추가', '저장', `<div class="group">${required('과업 이름', 'name', '', 100)}</div>`, d => write('POST', 'projects', d)),
+  addProject: () => openDialog('과업 추가', '저장', `<div class="group">${required('과업 이름', 'name', '', 100)}${descriptionField('')}</div>`, d => write('POST', 'projects', d)),
   editProject(el) {
     const p = projects.find(x => x.id === +el.dataset.id);
-    openDialog('과업 수정', '저장', `<div class="group">${required('과업 이름', 'name', p.name, 100)}
+    openDialog('과업 수정', '저장', `<div class="group">${required('과업 이름', 'name', p.name, 100)}${descriptionField(p.description)}
       <label class="field">상태<select name="archived">${option('false', '진행', String(p.archived))}${option('true', '보관', String(p.archived))}</select></label></div>`,
-      d => write('PATCH', 'projects', { name: d.name, archived: d.archived === 'true' }, p.id));
+      d => write('PATCH', 'projects', { ...d, archived: d.archived === 'true' }, p.id));
   }
 };
 
@@ -870,10 +856,101 @@ function checkLeave(d) {
   if ((Date.parse(d.leave_to) - Date.parse(d.leave_from)) / 864e5 > 365) throw new Error('휴가는 1년 안으로 적어 주세요.');
 }
 
+// ---------- 과업: 목록, 상세, 댓글·진행 기록 ----------
+// comments 가 null 이면 supabase/08_과업상세.sql 을 아직 적용하지 않은 것이다. 그때는 설명과 기록을 숨긴다
+const projectIdInHash = () => page() === 'projects' ? +location.hash.split('/')[1] || 0 : 0;
+const currentProject = () => projects.find(p => p.id === projectIdInHash());
+const when = time => { const d = new Date(time); return `${md(ymd(d))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const talkCount = taskId => (comments ?? []).filter(c => c.task_id === taskId && !c.auto).length;
+
+function commentRow(c, withTask) {
+  const task = withTask && !c.auto && tasks.find(t => t.id === c.task_id);
+  const meta = [c.author ? nameOf(c.author) : '', when(c.created_at), task && `할 일: ${task.title}`].filter(Boolean).join(' · ');
+  const remove = manager() || (!c.auto && c.author === me.id);
+  return `<li><div class="grow"><span class="${c.auto ? 'sub' : 'pre'}">${esc(c.body)}</span><span class="sub">${esc(meta)}</span></div>
+    ${remove ? `<button class="btn btn-quiet" type="button" data-act="removeComment" data-id="${c.id}" aria-label="${esc(c.body.slice(0, 30))} 삭제">삭제</button>` : ''}</li>`;
+}
+
+function projectList() {
+  const add = manager() ? '<button class="btn btn-primary" data-act="addProject">과업 추가</button>' : '';
+  const sorted = [...projects].sort((a, b) => a.archived - b.archived);
+  const top = head('과업', '과업을 열면 할 일, 자료, 진행 기록을 볼 수 있어요', sorted.length ? add : '');
+  if (!sorted.length) return top + `<div class="state"><h2>등록된 과업이 없어요</h2><p>${manager() ? '과업을 먼저 만들면 할 일을 넣을 수 있어요.' : '팀장이나 관리자가 과업을 만들면 여기에 보여요.'}</p>${add}</div>`;
+  const tools = links
+    ? `<label class="field">자료 검색<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="제목이나 태그"></label><div id="found">${found()}</div>`
+    : me.role === 'admin' ? '<p class="sunken">자료 링크를 쓰려면 supabase/05_3단계.sql 을 먼저 실행해 주세요.</p>' : '';
+  return top + tools + `<section class="card field"><ul class="rows">${sorted.map(p => {
+    const own = tasks.filter(t => t.project_id === p.id);
+    const sub = [`완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, links && `자료 ${links.filter(l => l.project_id === p.id).length}`, comments && `기록 ${comments.filter(c => c.project_id === p.id).length}`].filter(Boolean).join(' · ');
+    return `<li><div class="grow"><a href="#projects/${p.id}">${esc(p.name)}</a><span class="sub">${sub}</span></div>${p.archived ? '<span class="badge b-wait">보관</span>' : ''}</li>`;
+  }).join('')}</ul></section>`;
+}
+
+function projectDetail(p) {
+  const own = tasks.filter(t => t.project_id === p.id);
+  const files = links?.filter(l => l.project_id === p.id);
+  const log = comments?.filter(c => c.project_id === p.id);
+  return `<p><a href="#projects">과업 목록으로</a></p>
+    ${head(esc(p.name), `${p.archived ? '보관 · ' : ''}완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, manager() ? `<button class="btn" data-act="editProject" data-id="${p.id}">과업 수정</button>` : '')}
+    ${p.description ? `<p class="sunken pre">${esc(p.description)}</p>` : ''}
+    <div class="grid">
+      <section class="card"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>
+      ${files ? `<section class="card"><div class="cal-head"><h2>자료 ${files.length}</h2><button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button></div>${list(files.map(l => linkRow(l)), '등록한 자료가 없어요.')}</section>` : ''}
+    </div>
+    ${log ? `<section class="card field"><h2>진행 기록</h2>
+      <label class="field">새 기록<textarea id="comment" maxlength="1000" placeholder="진행 상황이나 의견">${esc(draft.comment[p.id] ?? '')}</textarea></label>
+      <div class="dlg-actions"><button class="btn btn-primary" data-act="addComment" data-id="${p.id}">남기기</button></div>
+      ${list(log.map(c => commentRow(c, true)), '아직 기록이 없어요.')}</section>`
+    : me.role === 'admin' ? '<p class="sunken field">설명, 댓글, 진행 기록을 쓰려면 supabase/08_과업상세.sql 을 먼저 실행해 주세요.</p>' : ''}`;
+}
+
+views.projects = () => {
+  const p = currentProject();
+  return p ? projectDetail(p) : projectList();
+};
+
+// 할 일 하나의 댓글 창
+function talkDialog(task) {
+  const thread = comments.filter(c => c.task_id === task.id).reverse();
+  openDialog('댓글', '남기기', `<p>${esc(task.title)}</p>
+    <div class="group thread">${list(thread.map(c => commentRow(c, false)), '아직 댓글이 없어요.')}</div>
+    <div class="group"><label class="field">댓글<textarea name="body" maxlength="1000" required></textarea></label></div>`,
+    async d => { await addComment({ project_id: task.project_id, task_id: task.id, body: d.body }); return '남겼어요.'; });
+}
+async function addComment(body) {
+  if (!body.body.trim()) throw new Error('내용을 적어 주세요.');
+  notify('comment', (await write('POST', 'comments', { ...body, body: body.body.trim() })).id);
+}
+function removeCommentDialog(c) {
+  openDialog('기록을 삭제할까요?', '삭제하기', `<p class="pre">${esc(c.body)}</p><p class="sub">지우면 되돌릴 수 없어요.</p>`, () => write('DELETE', 'comments', undefined, c.id));
+}
+
+Object.assign(actions, {
+  talk: el => talkDialog(tasks.find(t => t.id === +el.dataset.id)),
+  async addComment(el) {
+    const id = +el.dataset.id;
+    el.disabled = true;
+    try {
+      await addComment({ project_id: id, body: draft.comment[id] ?? '' });
+      delete draft.comment[id];
+    } catch (e) { toast(explain(e)); }
+    await reload();
+  },
+  removeComment: el => removeCommentDialog(comments.find(c => c.id === +el.dataset.id)),
+});
+main.addEventListener('input', e => { if (e.target.id === 'comment') draft.comment[projectIdInHash()] = e.target.value; });
+// 댓글 창 안의 삭제 버튼(창은 main 밖에 있다)
+dialog.addEventListener('click', e => {
+  const el = e.target.closest('[data-act=removeComment]');
+  if (!el) return;
+  dialog.close();
+  actions.removeComment(el);
+});
+
 // ---------- 백업 (관리자) ----------
 // 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
 // 로그인 비밀번호와 알림 등록 정보는 들어가지 않는다.
-const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events'];
+const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments'];
 const BACKUP_KEY = 'company.lastBackup';
 
 function backupStatus() {
@@ -914,7 +991,7 @@ function download(blob, name) {
 }
 
 actions.backup = () => openDialog('백업 내려받기', '내려받기',
-  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 공지, 일정, 자료와 올린 파일이 파일 하나에 담겨요.</p>
+  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 공지, 일정, 댓글, 자료와 올린 파일이 파일 하나에 담겨요.</p>
    <p class="sub">개인정보가 들어 있으니 다른 사람이 볼 수 없는 곳에 보관하세요. 로그인 비밀번호는 담기지 않아요.</p>`,
   async () => {
     const data = await makeBackup();
