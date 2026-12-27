@@ -58,6 +58,7 @@ async function selectAll(table, order) {
 async function write(method, table, body, id) {
   const rows = await api(`/rest/v1/${table}${id != null ? `?id=eq.${id}` : ''}`, { method, body, prefer: 'return=representation' });
   if (!rows?.length) throw new Error('권한이 없거나 이미 삭제된 항목이에요.');
+  return rows[0];
 }
 
 const explain = e => {
@@ -74,6 +75,7 @@ async function staffAdmin(body) {
   } catch (e) {
     if (e instanceof TypeError || e.code === 'NOT_FOUND') throw new Error('직원 관리 서버 함수에 연결하지 못했어요. 배포했는지와 인터넷 연결을 확인해 주세요.');
     if (/jwt/i.test(e.message)) throw new Error('서버 함수의 Verify JWT 설정을 꺼 주세요.');
+    if (e.message === '알 수 없는 요청이에요.') throw new Error('staff-admin 함수를 새 코드로 다시 배포해 주세요.');
     throw new Error(e.message); // 함수가 알려 준 이유를 그대로 보여 준다
   }
 }
@@ -103,6 +105,7 @@ function showLogin(message = '') {
     } catch (err) {
       button.disabled = false;
       error.textContent = err.code === 'email_not_confirmed' ? '이메일 확인이 안 된 계정이에요. 관리자에게 계정 확인을 요청해 주세요.'
+        : err.code === 'user_banned' ? '사용이 중지된 계정이에요. 관리자에게 문의해 주세요.'
         : err.code === 'invalid_credentials' ? '이메일 또는 비밀번호가 맞지 않아요.'
         : explain(err);
     }
@@ -125,6 +128,7 @@ function showSetPassword() {
 }
 
 $('#logout').onclick = async () => {
+  try { await pushOff(); } catch { /* 알림 해제에 실패해도 로그아웃은 한다 */ }
   try { await call('/auth/v1/logout?scope=local', { method: 'POST', token: session.access_token }); } catch { /* 이 기기의 로그인 정보는 아래에서 지운다 */ }
   saveSession(null);
   Object.assign(draft, { memo: '', plan: '', from: null });
@@ -155,6 +159,40 @@ $('#change-pw').onclick = () => openDialog('비밀번호 변경', '바꾸기', `
   });
 // 창을 닫으면 적었던 비밀번호를 남기지 않는다
 $('#dialog').addEventListener('close', () => $('#dialog').querySelectorAll('input[type=password]').forEach(i => i.value = ''));
+
+// ---------- 휴대폰 알림 ----------
+const pushSupported = () => location.protocol !== 'file:' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushCall = body => api('/functions/v1/notify', { method: 'POST', body });
+// 알림이 실패해도 저장은 그대로 둔다
+const notify = (type, id) => { if (ready6()) pushCall({ type, id }).catch(() => {}); };
+const subscription = async () => pushSupported() ? (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
+const keyBytes = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pushOff() {
+  const sub = await subscription();
+  if (!sub) return;
+  await api(`/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: 'DELETE' }).catch(() => {});
+  await sub.unsubscribe();
+}
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('알림이 차단돼 있어요. 브라우저 설정에서 이 사이트의 알림을 허용해 주세요.');
+  let publicKey;
+  try { ({ publicKey } = await pushCall({ type: 'key' })); }
+  catch { throw new Error('알림 서버 함수(notify)에 연결하지 못했어요. 배포했는지 확인해 주세요.'); }
+  await navigator.serviceWorker.register('sw.js');
+  const registration = await navigator.serviceWorker.ready;
+  const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+  const { endpoint, keys } = sub.toJSON();
+  await rpc('save_push', { p_endpoint: endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth });
+  await pushCall({ type: 'test' }).catch(() => {});
+  return '알림을 켰어요.';
+}
+$('#push').onclick = async () => {
+  if (!ready6()) return toast('supabase/06_추가기능.sql 을 먼저 실행해 주세요.');
+  if (!pushSupported()) return openDialog('알림', '확인', '<p>이 화면에서는 알림을 켤 수 없어요. 웹 주소로 열어 주세요. 아이폰은 Safari의 공유 → 홈 화면에 추가 한 뒤, 그 아이콘으로 열어야 해요.</p>', async () => '확인했어요.');
+  const on = await subscription();
+  openDialog('알림', on ? '알림 끄기' : '알림 켜기', `<p>${on ? '이 기기에서 알림을 받고 있어요.' : '새 결재 요청, 승인·반려, 공지, 새 할 일을 이 기기로 알려 드려요.'}</p>`,
+    on ? async () => { await pushOff(); return '알림을 껐어요.'; } : pushOn);
+};
 
 // ---------- 데이터 ----------
 const STATUS = { wait: ['예정', 'b-wait'], doing: ['진행', 'b-doing'], done: ['완료', 'b-done'] };
@@ -340,7 +378,7 @@ const views = {
       `<div class="reading">${sqlNotice()}<label class="field">검색<input type="search" id="search" value="${esc(search)}" placeholder="이름, 부서, 직급"></label>
       <section class="card field"><ul class="rows">${shown.map(p => `<li data-find="${esc([p.name, p.department, p.job_title].join(' ').toLowerCase())}" ${matches(p) ? '' : 'hidden'}>
         ${avatar(p)}<div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title, p.phone].filter(Boolean).join(' · ') || ROLES[p.role])}</span></div>
-        ${p.active ? '' : '<span class="badge b-check">꺼짐</span>'}<a class="btn" href="#admin/${p.id}">보기</a></li>`).join('')}</ul>
+        ${p.active ? '' : `<span class="badge b-check">${p.left_on ? '퇴사' : '꺼짐'}</span>`}<a class="btn" href="#admin/${p.id}">보기</a></li>`).join('')}</ul>
         <p class="sub" id="none" ${shown.some(matches) ? 'hidden' : ''}>찾는 직원이 없어요.</p></section>
       </div>`;
   }
@@ -363,8 +401,8 @@ const approvalOf = el => approvals.find(a => a.id === +el.dataset.id);
 // 주소는 http, https 만 누를 수 있게 한다
 const webUrl = url => /^https?:\/\/\S+$/i.test(url);
 const canEditLink = l => manager() || l.created_by === me.id;
-const linkRow = (l, withProject) => `<li><div class="grow">${webUrl(l.url) ? `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>` : esc(l.title)}
-  <span class="sub">${esc([withProject && projectOf(l.project_id), l.tags, l.created_by && nameOf(l.created_by)].filter(Boolean).join(' · '))}</span></div>
+const linkRow = (l, withProject) => `<li><div class="grow">${l.path ? `<button class="btn btn-link" data-act="download" data-id="${l.id}">${esc(l.title)}</button>` : webUrl(l.url) ? `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>` : esc(l.title)}
+  <span class="sub">${esc([withProject && projectOf(l.project_id), l.path && `파일 ${l.file_name}`, l.tags, l.created_by && nameOf(l.created_by)].filter(Boolean).join(' · '))}</span></div>
   ${canEditLink(l) ? `<button class="btn btn-quiet" data-act="editLink" data-id="${l.id}" aria-label="${esc(l.title)} 수정">수정</button><button class="btn btn-quiet" data-act="removeLink" data-id="${l.id}" aria-label="${esc(l.title)} 삭제">삭제</button>` : ''}</li>`;
 // 검색어를 넣으면 과업과 상관없이 제목·태그에서 찾는다
 function found() {
@@ -375,20 +413,43 @@ function found() {
 }
 function linkDialog(l, projectId) {
   openDialog(l ? '자료 수정' : '자료 추가', '저장', `<div class="group">${required('제목', 'title', l?.title ?? '', 100)}
-    <label class="field">주소<input name="url" type="url" value="${esc(l?.url ?? '')}" maxlength="2000" placeholder="https://" required></label>
+    ${l?.path ? '' : `<label class="field">주소<input name="url" type="url" value="${esc(l?.url ?? '')}" maxlength="2000" placeholder="https://" ${!l && ready6() ? '' : 'required'}></label>`}
+    ${!l && ready6() ? '<label class="field">파일<input type="file" id="upload"></label>' : ''}
     <label class="field">태그<input name="tags" value="${esc(l?.tags ?? '')}" maxlength="200" placeholder="선택, 예: 도면 견적"></label></div>
-    <p class="sub">파일은 드라이브 같은 곳에 두고 공유 링크를 붙여 넣으세요.</p>`,
-    d => {
-      const url = d.url.trim();
+    <p class="sub">${!l && ready6() ? '주소를 적거나 파일(10MB까지) 중 하나를 고르세요.' : l?.path ? '올린 파일은 제목과 태그만 고칠 수 있어요.' : '파일은 드라이브 같은 곳에 두고 공유 링크를 붙여 넣으세요.'}</p>`,
+    async d => {
+      if (l?.path) return write('PATCH', 'links', { title: d.title.trim(), tags: d.tags.trim() }, l.id);
+      const url = d.url.trim(), file = $('#upload')?.files[0];
+      if (file && url) throw new Error('주소와 파일 중 하나만 넣어 주세요.');
+      if (!file && !url && !l && ready6()) throw new Error('주소를 적거나 파일을 골라 주세요.');
+      if (file) return uploadFile(file, { project_id: projectId, title: d.title.trim(), tags: d.tags.trim() });
       if (!webUrl(url)) throw new Error('http:// 나 https:// 로 시작하는 주소를 넣어 주세요.');
       const body = { project_id: l?.project_id ?? projectId, title: d.title.trim(), url, tags: d.tags.trim() };
       return l ? write('PATCH', 'links', body, l.id) : write('POST', 'links', body);
     });
 }
+// 파일은 비공개 저장 공간에 '올린 사람/임의의 이름'으로 둔다(한글 이름은 따로 적어 둔다)
+async function storage(method, path, body, type) {
+  await api('/auth/v1/user'); // 로그인이 만료됐으면 먼저 새로 받는다
+  const headers = { apikey: KEY, Authorization: `Bearer ${session.access_token}` };
+  if (type) headers['Content-Type'] = type;
+  const res = await fetch(`${BASE}/storage/v1/object/${path}`, { method, headers, body });
+  if (!res.ok) throw new Error('파일을 처리하지 못했어요.');
+  return res;
+}
+async function uploadFile(file, row) {
+  if (file.size > 10 * 1024 * 1024) throw new Error('파일은 10MB까지 올릴 수 있어요. 큰 파일은 링크로 등록해 주세요.');
+  const ext = /\.[a-z0-9]{1,8}$/i.exec(file.name)?.[0].toLowerCase() ?? '';
+  const path = `${me.id}/${crypto.randomUUID()}${ext}`;
+  await storage('POST', `files/${path}`, file, file.type || 'application/octet-stream');
+  try { return await write('POST', 'links', { ...row, path, file_name: file.name.slice(-200) }); }
+  catch (e) { await storage('DELETE', `files/${path}`).catch(() => {}); throw e; }
+}
 const linkOf = el => links.find(l => l.id === +el.dataset.id);
 
 const matches = p => [p.name, p.department, p.job_title].join(' ').toLowerCase().includes(search.trim().toLowerCase());
 const sqlReady = () => me.job_title !== undefined;
+const ready6 = () => me.left_on !== undefined;
 const sqlNotice = () => !sqlReady() && me.role === 'admin' ? '<p class="sunken">사진과 직원 정보를 쓰려면 supabase/02_직원정보.sql 을 먼저 실행해 주세요.</p>' : '';
 // 저장된 값이 JPEG 데이터일 때만 그림으로 보여 준다
 const avatar = (p, big = '') => p.photo?.startsWith('data:image/jpeg;base64,')
@@ -398,13 +459,15 @@ const avatar = (p, big = '') => p.photo?.startsWith('data:image/jpeg;base64,')
 function personView(p) {
   const secret = secrets.find(x => x.id === p.id);
   const rows = [['부서', p.department], ['직급', p.job_title], ['연락처', p.phone], ['권한', ROLES[p.role]]];
-  if (me.role === 'admin') rows.push(['계정', p.active ? '사용 중' : '꺼짐'], ['입사일', secret?.hired_on], ['관리 메모', secret?.memo]);
+  if (me.role === 'admin') rows.push(['계정', p.left_on ? `퇴사 (${p.left_on})` : p.active ? '사용 중' : '꺼짐'], ['입사일', secret?.hired_on], ['관리 메모', secret?.memo]);
   const open = tasks.filter(t => t.assignee === p.id && t.status !== 'done');
   return `<div class="reading"><p><a href="#admin">직원 목록으로</a></p>${sqlNotice()}
     ${head(esc(p.name), esc([p.department, p.job_title].filter(Boolean).join(' · ')), me.role === 'admin' ? `<button class="btn btn-primary" data-act="editPerson" data-id="${p.id}">수정</button>` : '')}
     <section class="card profile">${avatar(p, 'big')}<dl class="info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v || '—')}</dd>`).join('')}</dl></section>
     <section class="card field"><h2>맡은 일 ${open.length}</h2>${list(open.map(taskRow), '남은 일이 없어요.')}</section>
-    ${me.role === 'admin' && p.id !== me.id ? `<p><button class="btn btn-danger" data-act="removePerson" data-id="${p.id}">직원 삭제</button></p>` : ''}</div>`;
+    ${me.role === 'admin' && p.id !== me.id ? `<div class="toolbar field-row"><button class="btn" data-act="resetPassword" data-id="${p.id}">비밀번호 재설정</button>
+      ${ready6() ? p.left_on ? `<button class="btn" data-act="restorePerson" data-id="${p.id}">복직</button>` : `<button class="btn" data-act="retirePerson" data-id="${p.id}">퇴사 처리</button>` : ''}
+      <button class="btn btn-danger" data-act="removePerson" data-id="${p.id}">직원 삭제</button></div>` : ''}</div>`;
 }
 
 // 사진을 가운데 정사각형으로 잘라 작은 JPEG 로 줄인다
@@ -460,10 +523,10 @@ form.onsubmit = async e => {
   e.preventDefault();
   $('#dlg-ok').disabled = true;
   try {
-    await submit(Object.fromEntries(new FormData(form)));
+    const message = await submit(Object.fromEntries(new FormData(form)));
     dialog.close();
     await reload();
-    toast('저장했어요.');
+    toast(typeof message === 'string' ? message : '저장했어요.');
   } catch (err) {
     $('#dlg-error').textContent = explain(err);
     $('#dlg-ok').disabled = false;
@@ -492,7 +555,10 @@ function taskDialog(t) {
     <label class="field">마감일<input type="date" name="due" value="${t?.due ?? (page() === 'schedule' ? picked : today())}" required></label>
     <label class="field">상태<select name="status">${Object.entries(STATUS).map(([k, [label]]) => option(k, label, t?.status ?? 'wait')).join('')}</select></label></div>
     ${t && canDelete(t) ? `<p><button class="btn btn-danger" type="button" id="remove">삭제</button></p>` : ''}`,
-    d => write(t ? 'PATCH' : 'POST', 'tasks', { ...d, project_id: +d.project_id }, t?.id));
+    async d => {
+      const row = await write(t ? 'PATCH' : 'POST', 'tasks', { ...d, project_id: +d.project_id }, t?.id);
+      if (!t && d.assignee !== me.id) notify('task', row.id);
+    });
   const remove = $('#remove');
   if (remove) remove.onclick = () => {
     dialog.close();
@@ -509,8 +575,9 @@ const actions = {
     const title = `${me.name} 주간 업무보고 (${md(week)} 주)`;
     el.disabled = true;
     try {
-      if (sent) await rpc('resubmit_approval', { p_id: sent.id, p_title: title, p_body: body });
-      else await write('POST', 'approvals', { kind: '업무보고', title, body, week });
+      const id = sent ? await rpc('resubmit_approval', { p_id: sent.id, p_title: title, p_body: body })
+        : (await write('POST', 'approvals', { kind: '업무보고', title, body, week })).id;
+      notify('approval', id);
       Object.assign(draft, { memo: '', plan: '', from: null });
       toast('보고를 올렸어요.');
     } catch (e) { toast(explain(e)); }
@@ -520,29 +587,29 @@ const actions = {
     <label class="field">종류<select name="kind">${['휴가', '지출', '검토'].map(k => option(k, k)).join('')}</select></label>
     ${required('제목', 'title', '', 100)}
     <label class="field">내용<textarea name="body" maxlength="4000" required></textarea></label></div>`,
-    d => write('POST', 'approvals', d)),
+    async d => { notify('approval', (await write('POST', 'approvals', d)).id); }),
   resubmit(el) {
     const a = approvalOf(el);
     openDialog('다시 올리기', '올리기', `<p class="sub">반려 이유: ${esc(a.note)}</p><div class="group">${required('제목', 'title', a.title, 100)}
       <label class="field">내용<textarea name="body" maxlength="4000" required>${esc(a.body)}</textarea></label></div>`,
-      d => rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body }));
+      async d => { notify('approval', await rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body })); });
   },
   approve(el) {
     const a = approvalOf(el);
     openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p><div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
-      d => rpc('decide_approval', { p_id: a.id, p_ok: true, p_note: d.note }));
+      async d => { notify('decision', await rpc('decide_approval', { p_id: a.id, p_ok: true, p_note: d.note })); });
   },
   reject(el) {
     const a = approvalOf(el);
     openDialog('반려할까요?', '반려하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p><div class="group"><label class="field">반려 이유<textarea name="note" maxlength="500" placeholder="무엇을 고치면 되는지" required></textarea></label></div>`,
-      d => rpc('decide_approval', { p_id: a.id, p_ok: false, p_note: d.note }));
+      async d => { notify('decision', await rpc('decide_approval', { p_id: a.id, p_ok: false, p_note: d.note })); });
   },
   cancel(el) {
     const a = approvalOf(el);
     openDialog('요청을 취소할까요?', '요청 취소하기', `<p>'${esc(a.title)}' 요청이 지워져요.</p>`, () => write('DELETE', 'approvals', undefined, a.id));
   },
   addNotice: () => openDialog('공지 쓰기', '올리기', `<div class="group">${required('제목', 'title', '', 100)}
-    <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택"></textarea></label></div>`, d => write('POST', 'notices', d)),
+    <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택"></textarea></label></div>`, async d => { notify('notice', (await write('POST', 'notices', d)).id); }),
   removeNotice(el) {
     const n = notices.find(x => x.id === +el.dataset.id);
     openDialog('공지를 삭제할까요?', '삭제하기', `<p>'${esc(n.title)}' 공지가 지워지고 되돌릴 수 없어요.</p>`, () => write('DELETE', 'notices', undefined, n.id));
@@ -557,11 +624,25 @@ const actions = {
     catch (e) { toast(explain(e)); }
     await reload();
   },
+  async download(el) {
+    const l = linkOf(el);
+    try {
+      const blob = await (await storage('GET', `authenticated/files/${l.path}`)).blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = l.file_name || 'file';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch (e) { toast(explain(e)); }
+  },
   addLink: el => linkDialog(null, +el.dataset.id),
   editLink: el => linkDialog(linkOf(el)),
   removeLink(el) {
     const l = linkOf(el);
-    openDialog('자료를 삭제할까요?', '삭제하기', `<p>'${esc(l.title)}' 링크가 지워져요. 원본 파일은 그대로 있어요.</p>`, () => write('DELETE', 'links', undefined, l.id));
+    openDialog('자료를 삭제할까요?', '삭제하기', `<p>'${esc(l.title)}' ${l.path ? '파일이 지워지고 되돌릴 수 없어요.' : '링크가 지워져요. 원본 파일은 그대로 있어요.'}</p>`, async () => {
+      if (l.path) await storage('DELETE', `files/${l.path}`).catch(() => {});
+      await write('DELETE', 'links', undefined, l.id);
+    });
   },
   addProject: () => openDialog('과업 추가', '저장', `<div class="group">${required('과업 이름', 'name', '', 100)}</div>`, d => write('POST', 'projects', d)),
   editProject(el) {
@@ -577,6 +658,25 @@ const actions = {
     <label class="field">권한<select name="role">${Object.entries(ROLES).map(([k, v]) => option(k, v, 'staff')).join('')}</select></label></div>
     <p class="sub">이메일과 임시 비밀번호를 직원에게 직접 알려 주세요. 안내 메일은 보내지 않아요.</p>`,
     d => staffAdmin({ action: 'create', ...d })),
+  resetPassword(el) {
+    const p = people.find(x => x.id === el.dataset.id);
+    openDialog('비밀번호 재설정', '재설정', `<p>'${esc(p.name)}' 님에게 알려 줄 새 임시 비밀번호예요.</p><div class="group">
+      <label class="field">임시 비밀번호<input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="8자 이상" required></label></div>`,
+      async d => { await staffAdmin({ action: 'reset', id: p.id, password: d.password }); return '비밀번호를 바꿨어요.'; });
+  },
+  retirePerson(el) {
+    const p = people.find(x => x.id === el.dataset.id);
+    const open = tasks.filter(t => t.assignee === p.id && t.status !== 'done').length;
+    const others = people.filter(x => x.active && x.id !== p.id);
+    openDialog('퇴사 처리', '퇴사 처리하기', `<p>'${esc(p.name)}' 님은 더 이상 로그인할 수 없어요. 끝낸 일, 결재, 자료 기록은 남고 '복직'으로 되돌릴 수 있어요.</p>
+      ${open ? `<div class="group"><label class="field">남은 일 ${open}건 넘겨받을 사람<select name="takeover">${others.map(x => option(x.id, x.name, me.id)).join('')}</select></label></div>` : ''}`,
+      async d => { await staffAdmin({ action: 'retire', id: p.id, takeover: d.takeover }); return '퇴사 처리했어요.'; });
+  },
+  restorePerson(el) {
+    const p = people.find(x => x.id === el.dataset.id);
+    openDialog('복직', '복직시키기', `<p>'${esc(p.name)}' 님이 다시 로그인할 수 있어요.</p>`,
+      async () => { await staffAdmin({ action: 'restore', id: p.id }); return '복직 처리했어요.'; });
+  },
   removePerson(el) {
     const p = people.find(x => x.id === el.dataset.id);
     const linked = tasks.filter(t => t.assignee === p.id || t.created_by === p.id).length;
@@ -602,12 +702,12 @@ const actions = {
       ${group('기본 정보', required('이름', 'name', p.name, 40) + (sqlReady()
         ? text('부서', 'department', p.department, 40) + text('직급', 'job_title', p.job_title, 40) + text('연락처', 'phone', p.phone, 30, 'tel') : ''))}
       ${group('권한', self ? '' : `<label class="field">권한<select name="role">${Object.entries(ROLES).map(([k, v]) => option(k, v, p.role)).join('')}</select></label>
-        <label class="field">계정<select name="active">${option('true', '사용', String(p.active))}${option('false', '끄기', String(p.active))}</select></label>`)}
+        ${p.left_on ? '' : `<label class="field">계정<select name="active">${option('true', '사용', String(p.active))}${option('false', '끄기', String(p.active))}</select></label>`}`)}
       ${sqlReady() ? group('관리자만 보는 정보', `<label class="field">입사일<input type="date" name="hired_on" value="${esc(secret?.hired_on ?? '')}"></label>
         <label class="field">메모<textarea name="memo" maxlength="500">${esc(secret?.memo ?? '')}</textarea></label>`) : ''}`,
       async d => {
         const body = { name: d.name };
-        if (!self) Object.assign(body, { role: d.role, active: d.active === 'true' });
+        if (!self) Object.assign(body, { role: d.role }, p.left_on ? {} : { active: d.active === 'true' });
         if (sqlReady()) Object.assign(body, { department: d.department.trim(), job_title: d.job_title.trim(), phone: d.phone.trim(), photo });
         await write('PATCH', 'profiles', body, p.id);
         if (sqlReady()) await api('/rest/v1/profile_private', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: p.id, hired_on: d.hired_on || null, memo: d.memo } });

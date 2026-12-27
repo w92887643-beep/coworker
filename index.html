@@ -2,12 +2,14 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://lyfugbojstzatyjwrlbs.supabase.co; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://lyfugbojstzatyjwrlbs.supabase.co; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>우리 팀 업무</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
   <div id="auth" class="auth" hidden></div>
@@ -17,7 +19,7 @@
       <nav id="nav" aria-label="화면"></nav>
     </aside>
     <div>
-      <div class="userbar"><span id="who"></span><button class="btn btn-quiet" id="change-pw" type="button">비밀번호 변경</button><button class="btn btn-quiet" id="logout" type="button">로그아웃</button></div>
+      <div class="userbar"><span id="who"></span><button class="btn btn-quiet" id="push" type="button">알림</button><button class="btn btn-quiet" id="change-pw" type="button">비밀번호 변경</button><button class="btn btn-quiet" id="logout" type="button">로그아웃</button></div>
       <main id="main"></main>
     </div>
   </div>
