@@ -84,12 +84,12 @@ async function staffAdmin(body) {
 function authScreen(title, body) {
   appBox.hidden = true;
   authBox.hidden = false;
-  authBox.innerHTML = `<h1>${title}</h1>${body}`;
+  authBox.innerHTML = `<img class="logo" src="icon.svg" alt="" width="72" height="72"><h1>${title}</h1>${body}`;
 }
 
 function showLogin(message = '') {
   if ($('#dialog').open) $('#dialog').close();
-  authScreen('우리 팀 업무', `<form id="login">
+  authScreen('NOVARIS', `<p class="sub">노바리스</p><form id="login">
     <label class="field">이메일<input type="email" name="email" autocomplete="username" required></label>
     <label class="field">비밀번호<input type="password" name="password" autocomplete="current-password" required></label>
     <p class="field-error" role="alert">${esc(message)}</p>
@@ -918,7 +918,7 @@ actions.backup = () => openDialog('백업 내려받기', '내려받기',
    <p class="sub">개인정보가 들어 있으니 다른 사람이 볼 수 없는 곳에 보관하세요. 로그인 비밀번호는 담기지 않아요.</p>`,
   async () => {
     const data = await makeBackup();
-    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `사내시스템-백업-${today()}.json`);
+    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `NOVARIS-백업-${today()}.json`);
     if (data.failed.length) return `백업했지만 파일 ${data.failed.length}개를 받지 못했어요.`;
     localStorage.setItem(BACKUP_KEY, Date.now());
     return '백업 파일을 내려받았어요.';
