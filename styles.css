@@ -123,6 +123,7 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 
 /* 홈: 날짜는 오른쪽에 */
 .head-date { font-weight: 700; white-space: nowrap; }
+.home-brand { display: none; }
 
 /* 홈: 누르면 넘어가는 상자 */
 .card[data-go] { cursor: pointer; }
@@ -379,7 +380,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   #nav .tile { width: 26px; height: 26px; background: none; color: inherit; }
   #nav .icon { width: 26px; height: 26px; stroke-width: 1.8; }
   #nav .count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; margin: 0; border-radius: var(--radius-full); background: var(--danger); color: var(--surface); text-align: center; }
-  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(102px + env(safe-area-inset-bottom)); }
+  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom)); }
   .head { align-items: flex-end; margin-bottom: 12px; }
   .head > div:first-child { flex: 1; }
   .head > :last-child:not(:first-child) { margin-left: auto; }
@@ -411,7 +412,8 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   #form { max-height: 92vh; padding-bottom: env(safe-area-inset-bottom); }
   /* 창은 아래의 '취소'로 닫는다. 제목이 가운데 오도록 자리는 남긴다 */
   .close { visibility: hidden; width: 52px; height: 44px; }
-  .day { min-height: 54px; align-items: center; padding-left: 0; padding-right: 0; }
+  .head h1 { white-space: nowrap; }
+  .day { min-height: 46px; align-items: center; padding-left: 0; padding-right: 0; }
   .day .num { align-self: center; }
   .day .ev { display: none; }
   .day .whos { justify-content: center; gap: 2px; }
@@ -437,6 +439,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   /* 휴대폰에서는 전체 검색을 감추고, 홈 인사말은 한 줄로 */
   .search-all, .search-all:has(section) { display: none; }
   .greet { display: block; font-size: 1.375rem; white-space: nowrap; }
+  .home-brand { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.08em; }
   /* 제목 아래 설명은 감추고 제목과 버튼을 한 줄에. */
   .head { align-items: center; }
   .head .btn { min-height: 36px; padding: 0 16px; border-radius: 999px; font-size: 0.9375rem; font-weight: 600; }

@@ -388,7 +388,8 @@ const views = {
     const late = (manager() ? open : mine).filter(t => t.due < today()).sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
     const limit = new Date(); limit.setDate(limit.getDate() + 7);
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
-    return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, '', `<strong class="head-date">${md(today())}</strong>`) + searchBox() +
+    // 휴대폰은 옆 메뉴의 상표가 없어 인사말 위에 보인다
+    return '<div class="home-brand"><img src="icon.svg" alt="" width="20" height="20">NOVARIS</div>' + head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, '', `<strong class="head-date">${md(today())}</strong>`) + searchBox() +
       `<div class="grid">
         ${todayCard()}
         ${late.length ? `<section class="card"><h2>지연된 일 ${late.length}</h2>${folded('late', late, taskRow, '')}</section>` : ''}
@@ -934,9 +935,10 @@ views.schedule = () => {
       <span class="num">${date.getDate()}</span>${dots ? `<span class="whos">${dots}</span>` : ''}${due.slice(0, 2).map(t => `<span class="ev">${esc(t.title)}</span>`).join('')}
       ${due.length > 2 ? `<span class="ev">외 ${due.length - 2}건</span>` : ''}${due.length ? `<span class="dots">${due.length}건</span>` : ''}</button>`;
   }
-  const stock = resources && manager() ? '<button class="btn" data-act="resources">장비·차량</button> ' : '';
+  // 제목 줄이 좁아지거나 화면이 길어지지 않게 달력 제목 줄에 둔다
+  const stock = events && resources && manager() ? '<button class="btn btn-quiet" data-act="resources">장비·차량</button>' : '';
   const actionsBar = events
-    ? `<div>${stock}<button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
+    ? `<div><button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
     : addButton;
   const hint = !events && me.role === 'admin' ? '<p class="sunken">회의·외근·휴가 일정을 쓰려면 supabase/07_일정.sql 을 먼저 실행해 주세요.</p>' : '';
   return head('일정', events ? '<span class="desc">일정과 할 일 마감을 함께 보여 줍니다</span>' : '<span class="desc">마감일 기준으로 보여 줍니다</span>', actionsBar) + hint +
@@ -945,7 +947,7 @@ views.schedule = () => {
       <button class="btn" data-act="scope" data-v="mine" aria-pressed="${mine}">내 것</button>
     </div><div class="split">
       <section class="card">
-        <div class="cal-head"><h2>${y}년 ${m + 1}월</h2>
+        <div class="cal-head"><h2>${y}년 ${m + 1}월</h2>${stock}
           <button class="btn btn-quiet" data-act="month" data-v="-1">이전</button>
           <button class="btn btn-quiet" data-act="month" data-v="1">다음</button></div>
         <div class="cal">${cells}</div>
