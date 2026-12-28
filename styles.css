@@ -248,6 +248,8 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
 /* 로그인·상태 */
 .auth { width: min(340px, calc(100vw - 32px)); margin: 12vh auto 0; padding: 28px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); text-align: center; }
 .auth .field { text-align: left; }
+.auth .keep { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 8px; cursor: pointer; }
+.auth .keep input { width: 18px; height: 18px; min-height: 0; margin: 0; box-shadow: none; accent-color: var(--accent); }
 .auth input { box-shadow: var(--shadow-control); }
 .auth .btn { width: 100%; min-height: 34px; margin-top: 16px; }
 .sunken { background: var(--fill); border-radius: var(--radius-md); padding: 10px 14px; }

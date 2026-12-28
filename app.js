@@ -98,9 +98,12 @@ function authScreen(title, body) {
 
 function showLogin(message = '') {
   if ($('#dialog').open) $('#dialog').close();
+  // 아이디 저장: 이 기기에 이메일만 남긴다. 비밀번호는 저장하지 않는다
+  const saved = localStorage.getItem('loginEmail') ?? '';
   authScreen('NOVARIS', `<p class="sub">노바리스</p><form id="login">
-    <label class="field">이메일<input type="email" name="email" autocomplete="username" required></label>
+    <label class="field">이메일<input type="email" name="email" autocomplete="username" value="${esc(saved)}" required></label>
     <label class="field">비밀번호<input type="password" name="password" autocomplete="current-password" required></label>
+    <label class="keep"><input type="checkbox" id="keep" ${saved ? 'checked' : ''}>아이디 저장</label>
     <p class="field-error" role="alert">${esc(message)}</p>
     <button class="btn btn-primary">로그인</button></form>
     <p class="sub">계정은 관리자가 초대해 드려요.</p>`);
@@ -109,7 +112,9 @@ function showLogin(message = '') {
     const button = e.target.querySelector('button'), error = e.target.querySelector('.field-error');
     button.disabled = true; error.textContent = '';
     try {
-      saveSession(await call('/auth/v1/token?grant_type=password', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }));
+      const body = Object.fromEntries(new FormData(e.target));
+      saveSession(await call('/auth/v1/token?grant_type=password', { method: 'POST', body }));
+      if ($('#keep').checked) localStorage.setItem('loginEmail', body.email); else localStorage.removeItem('loginEmail');
       await start();
     } catch (err) {
       button.disabled = false;
