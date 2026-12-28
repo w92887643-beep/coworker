@@ -390,7 +390,7 @@ const views = {
 
 Object.assign(views, {
   approval() {
-    const top = `<div class="reading">${head('결재', manager() || approver() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', approvals ? '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>' : '')}`;
+    const top = `<div class="reading">${head('결재', manager() || approver() ? '<span class="desc">팀에서 올라온 요청입니다</span>' : '<span class="desc">내가 올린 요청입니다</span>', approvals ? '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>' : '')}`;
     if (!approvals) return `${top}${stage2Notice()}</div>`;
     const shown = approvals.filter(a => (a.status === 'wait') === (tab === 'wait'));
     return `${top}<div class="toolbar">
@@ -404,7 +404,7 @@ Object.assign(views, {
     const person = people.find(p => p.id === location.hash.split('/')[1]);
     if (person && (person.active || me.role === 'admin')) return personView(person);
     const shown = people.filter(p => p.active || me.role === 'admin');
-    return head('직원', me.role === 'admin' ? '직원 정보를 관리합니다' : '함께 일하는 사람들입니다',
+    return head('직원', me.role === 'admin' ? '<span class="desc">직원 정보를 관리합니다</span>' : '<span class="desc">함께 일하는 사람들입니다</span>',
       me.role === 'admin' ? '<button class="btn btn-primary" data-act="addPerson">직원 추가</button>' : '') +
       `<div class="reading">${sqlNotice()}<label class="field">검색<input type="search" id="search" value="${esc(search)}" placeholder="이름, 부서, 직급"></label>
       <section class="card field"><ul class="rows">${shown.map(p => `<li data-find="${esc([p.name, p.department, p.job_title].join(' ').toLowerCase())}" ${matches(p) ? '' : 'hidden'}>
@@ -902,7 +902,7 @@ views.schedule = () => {
     ? `<div><button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
     : addButton;
   const hint = !events && me.role === 'admin' ? '<p class="sunken">회의·외근·휴가 일정을 쓰려면 supabase/07_일정.sql 을 먼저 실행해 주세요.</p>' : '';
-  return head('일정', events ? '일정과 할 일 마감을 함께 보여 줍니다' : '마감일 기준으로 보여 줍니다', actionsBar) + hint +
+  return head('일정', events ? '<span class="desc">일정과 할 일 마감을 함께 보여 줍니다</span>' : '<span class="desc">마감일 기준으로 보여 줍니다</span>', actionsBar) + hint +
     `<div class="toolbar">
       <button class="btn" data-act="scope" data-v="all" aria-pressed="${!mine}">팀 전체</button>
       <button class="btn" data-act="scope" data-v="mine" aria-pressed="${mine}">내 것</button>
@@ -1095,7 +1095,7 @@ const projectRows = (items, empty) => items.length
 
 function projectList() {
   const add = manager() ? '<button class="btn btn-primary" data-act="addProject">과업 등록</button>' : '';
-  const top = head('과업', '과업을 열면 할 일, 자료, 진행 기록을 볼 수 있어요', projects.length ? add : '');
+  const top = head('과업', '<span class="desc">과업을 열면 할 일, 자료, 진행 기록을 볼 수 있어요</span>', projects.length ? add : '');
   if (!projects.length) return top + `<div class="state"><h2>등록된 과업이 없어요</h2><p>${manager() ? '과업을 먼저 만들면 할 일을 넣을 수 있어요.' : '팀장이나 관리자가 과업을 만들면 여기에 보여요.'}</p>${add}</div>`;
   const tools = links
     ? `<label class="field">자료 검색<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="제목이나 태그"></label><div id="found">${found()}</div>`
