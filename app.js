@@ -355,10 +355,7 @@ function taskRow(t) {
 
 // 홈의 상자에는 가장 최근에 등록한 1건만 보인다. 상자를 누르면 그 화면으로 가고, 화면이 따로 없는 공지만 접어 둔다
 const newestFirst = items => [...items].sort((a, b) => b.id - a.id);
-function newest(items, row, empty) {
-  const [first, ...rest] = newestFirst(items);
-  return list(first ? [row(first)] : [], empty) + (rest.length ? `<p class="sub">외 ${rest.length}건</p>` : '');
-}
+const newest = (items, row, empty) => list(newestFirst(items).slice(0, 1).map(row), empty);
 const goTitle = (to, title) => `<h2><a class="go" href="#${to}">${title}</a></h2>`;
 let noticesOpen = false; // 펼친 공지는 다시 그려도 펼쳐 둔다
 function noticeList() {
@@ -380,7 +377,7 @@ const views = {
     const now = mine.filter(t => t.due <= today());
     const limit = new Date(); limit.setDate(limit.getDate() + 7);
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
-    return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, `${md(today())}`, addButton) + searchBox() +
+    return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, '', `<div class="head-side"><strong class="head-date">${md(today())}</strong>${addButton}</div>`) + searchBox() +
       `<div class="grid">
         ${todayCard()}
         <section class="card" data-go="projects">${goTitle('projects', `오늘 할 일 ${now.length}`)}${newest(now, taskRow, '오늘까지인 일이 없어요.')}</section>
