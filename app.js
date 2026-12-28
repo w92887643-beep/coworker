@@ -426,7 +426,7 @@ Object.assign(views, {
         ${p.active ? '' : `<span class="badge b-check">${p.left_on ? '퇴사' : '꺼짐'}</span>`}`;
     return head('직원', me.role === 'admin' ? '<span class="desc">직원 정보를 관리합니다</span>' : '<span class="desc">함께 일하는 사람들입니다</span>',
       me.role === 'admin' ? '<button class="btn btn-primary" data-act="addPerson">직원 추가</button>' : '') +
-      `<div class="${wide ? 'staff' : 'reading'}">${wide ? '<div class="staff-list">' : ''}${sqlNotice()}<label class="field">검색<input type="search" id="search" value="${esc(search)}" placeholder="이름, 부서, 직급"></label>
+      `<div class="${wide ? 'staff' : 'reading'}">${sqlNotice()}<label class="field">검색<input type="search" id="search" value="${esc(search)}" placeholder="이름, 부서, 직급"></label>${wide ? '<div class="staff-list">' : ''}
       <section class="card field"><ul class="rows">${shown.map(p => `<li data-find="${esc([p.name, p.department, p.job_title].join(' ').toLowerCase())}" ${matches(p) ? '' : 'hidden'}>
         ${wide ? `<a class="staff-pick" href="#admin/${p.id}" ${p === picked ? 'aria-current="true"' : ''}>${who(p)}</a>` : `${who(p)}<a class="btn" href="#admin/${p.id}">보기</a>`}</li>`).join('')}</ul>
         <p class="sub" id="none" ${shown.some(matches) ? 'hidden' : ''}>찾는 직원이 없어요.</p></section>
@@ -526,7 +526,7 @@ const avatar = (p, big = '') => p.photo?.startsWith('data:image/jpeg;base64,')
 // panel: PC 에서 목록 오른쪽에 붙는 상세. 아니면 따로 여는 화면(휴대폰)
 function personView(p, panel) {
   const secret = secrets.find(x => x.id === p.id);
-  const rows = [['연락처', p.phone], ['권한', ROLES[p.role]]];
+  const rows = [['부서', p.department], ['직급', p.job_title], ['연락처', p.phone], ['권한', ROLES[p.role]]];
   if (me.role === 'admin') rows.push(['계정', p.left_on ? `퇴사 (${p.left_on})` : p.active ? '사용 중' : '꺼짐'], ['입사일', secret?.hired_on], ['관리 메모', secret?.memo]);
   // 부서와 직급은 이름 아래 색 알약으로 강조한다
   const pills = p.department || p.job_title ? `<div class="staff-pills">${p.department ? `<span class="pill-dept">${esc(p.department)}</span>` : ''}${p.job_title ? `<span class="pill-rank">${esc(p.job_title)}</span>` : ''}</div>` : '';

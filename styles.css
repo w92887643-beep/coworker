@@ -298,11 +298,15 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .reading > .toolbar { width: max-content; display: flex; }
   .staff { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; max-width: 1100px; }
   .staff-list, .staff-detail { display: grid; gap: 12px; min-width: 0; }
+  /* 검색칸은 첫 줄에 두고, 목록 상자와 상세 상자는 같은 줄에서 시작한다 */
+  .staff > .sunken, .staff > label, .staff-list { grid-column: 1; }
+  .staff-detail { grid-column: 2; }
+  .staff .staff-list > .card:first-child, .staff .staff-detail > .card:first-child { margin-top: 0; }
   .staff-pick { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; margin: 0 -8px; padding: 4px 8px; border-radius: var(--radius-sm); color: var(--text); text-decoration: none; }
   .staff-pick:hover, .staff-pick[aria-current] { background: var(--fill); }
   .staff-name { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
   .staff-name h2 { margin: 0; }
-  .staff-detail .profile { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; text-align: left; }
+  .staff-detail .profile { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 16px 8px; text-align: left; }
   .staff-detail .profile .info { flex-basis: 100%; }
   .staff-detail .avatar.big { width: 64px; height: 64px; margin: 0; font-size: 1.4rem; }
   .head { margin: 0 -12px 12px; padding: 8px 12px; min-height: 45px; background: var(--surface); border-bottom: 1px solid var(--line); }
