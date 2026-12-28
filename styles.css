@@ -240,7 +240,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
     --accent: #066fd1; --accent-hover: #055aab; --link: #066fd1; --th: #fafbfc; --select: #e9f2fb; --fill: rgb(24 36 51 / 0.04); }
 }
 @media (max-width: 767px) and (prefers-color-scheme: light) {
-  :root { --bg: #efeff4; --accent: #007aff; --link: #007aff; --danger: #ff3b30; }
+  :root { --bg: #efeff4; --accent: #007aff; --link: #007aff; --danger: #ff3b30; --head-bg: #e3effd; --head-text: #0a4a94; }
 }
 
 /* ---------- PC: 업무시스템 ---------- */
@@ -369,17 +369,14 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   #nav .tile { width: 26px; height: 26px; background: none; color: inherit; }
   #nav .icon { width: 26px; height: 26px; stroke-width: 1.8; }
   #nav .count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; margin: 0; border-radius: var(--radius-full); background: var(--danger); color: var(--surface); text-align: center; }
-  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(116px + env(safe-area-inset-bottom)); }
+  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom)); }
   .head { align-items: flex-end; margin-bottom: 12px; }
   .head > div:first-child { flex: 1; }
   .head > :last-child:not(:first-child) { margin-left: auto; }
   .head .btn-primary { background: transparent; box-shadow: none; color: var(--link); font-size: 1.0625rem; padding: 0 4px; }
   .grid, .split { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  /* 묶음 제목은 흰 묶음 바깥(위)에 보인다 */
   .card { padding: 4px 16px; }
   .card.field { margin-top: 16px; font-size: 1.0625rem; font-weight: 400; }
-  .card > h2:first-child, .card > .cal-head:first-child { margin: -4px -16px 0; padding: 4px 4px 8px; background: var(--bg); }
-  .card > .cal-head:first-child { margin-bottom: 0; }
   .rows li { min-height: 56px; }
   .sub { font-size: var(--text-sm); }
   .btn, input, select { min-height: 44px; }
@@ -404,13 +401,13 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   #form { max-height: 92vh; padding-bottom: env(safe-area-inset-bottom); }
   .close { width: 52px; height: 44px; color: var(--accent); font: 400 1.0625rem var(--font); }
   .close::before { content: "닫기"; width: auto; height: auto; background: none; box-shadow: none; }
-  .day { min-height: 54px; align-items: center; }
+  .day { min-height: 54px; align-items: center; padding-left: 0; padding-right: 0; }
   .day .num { align-self: center; }
   .day .ev { display: none; }
   .day .whos { justify-content: center; gap: 2px; }
   .day .who { width: 18px; height: 18px; font-size: 0.625rem; }
   .day .dots { display: block; color: var(--info); }
-  #toast { left: 16px; bottom: calc(100px + env(safe-area-inset-bottom)); text-align: center; }
+  #toast { left: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); text-align: center; }
 
   /* 추천 모양: Framework7 iOS(MIT) 참고 */
   h1 { font-size: 2.125rem; font-weight: 700; }
@@ -418,7 +415,9 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .head p { font-size: 0.9375rem; }
   .head .btn-primary { min-height: 36px; padding: 0 16px; border-radius: 999px; background: var(--tint); font-size: 0.9375rem; font-weight: 600; }
   .card { padding: 2px 16px; }
-  .card > h2:first-child, .card > .cal-head:first-child { margin: -2px -16px 0; padding: 4px 16px 8px; }
+  /* 묶음 제목은 상자 안 윗줄의 색 띠 */
+  .card > h2:first-child, .card > .cal-head:first-child { margin: -2px -16px 4px; padding: 10px 16px; background: var(--head-bg); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .card > h2:first-child, .card > .cal-head:first-child h2 { color: var(--head-text); }
   .rows li { min-height: 58px; }
   .btn-quiet { font-size: 0.9375rem; }
   .btn-primary { border-radius: 999px; }
@@ -427,12 +426,8 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .search-all input, #search, #linkSearch { border-radius: 999px; padding: 0 16px; min-height: 40px; }
   .toolbar { border-radius: 999px; padding: 3px; }
   .toolbar .btn, .toolbar .btn[aria-pressed="true"] { border-radius: 999px; }
-  #nav { left: 12px; right: 12px; bottom: max(24px, calc(env(safe-area-inset-bottom) + 8px)); padding: 4px; border: 0; border-radius: 999px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.16); }
-  #nav a { border-radius: 999px; }
-  #nav a[aria-current="page"], #nav a[data-inside] { background: var(--tint); }
-  #nav .count { top: 1px; }
   .titlebar h2 { color: var(--text); }
 }
 @media (max-width: 767px) and (prefers-color-scheme: dark) {
-  :root { --bg: #000000; --accent: #0a6cdc; --link: #4ba1ff; }
+  :root { --bg: #000000; --accent: #0a6cdc; --link: #4ba1ff; --head-bg: #16304f; --head-text: #b5d6ff; }
 }
