@@ -121,6 +121,11 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .toolbar .btn { background: transparent; box-shadow: none; }
 .toolbar .btn[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow-control); }
 
+/* 홈: 누르면 넘어가는 상자 */
+.card[data-go] { cursor: pointer; }
+.go { display: flex; flex: 1; justify-content: space-between; color: inherit; text-decoration: none; }
+.go::after { content: "›"; }
+
 /* 과업 목록 */
 .rows li.pj-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 2fr) 72px 84px; gap: 4px 16px; align-items: center; }
 .rows li.pj-head { min-height: 0; font-size: var(--text-xs); color: var(--text-muted); }

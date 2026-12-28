@@ -353,6 +353,25 @@ function taskRow(t) {
     ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
 }
 
+// 홈의 상자에는 가장 최근에 등록한 1건만 보인다. 상자를 누르면 그 화면으로 가고, 화면이 따로 없는 공지만 접어 둔다
+const newestFirst = items => [...items].sort((a, b) => b.id - a.id);
+function newest(items, row, empty) {
+  const [first, ...rest] = newestFirst(items);
+  return list(first ? [row(first)] : [], empty) + (rest.length ? `<p class="sub">외 ${rest.length}건</p>` : '');
+}
+const goTitle = (to, title) => `<h2><a class="go" href="#${to}">${title}</a></h2>`;
+let noticesOpen = false; // 펼친 공지는 다시 그려도 펼쳐 둔다
+function noticeList() {
+  const [first, ...rest] = newestFirst(notices);
+  return list(first ? [noticeRow(first)] : [], '새 공지가 없어요.') + (rest.length ? `<details class="pj-fold" ${noticesOpen ? 'open' : ''}><summary>${rest.length}건 더 보기</summary>${list(rest.map(noticeRow), '')}</details>` : '');
+}
+document.addEventListener('toggle', e => { if (e.target.closest?.('[data-notices]')) noticesOpen = e.target.open; }, true);
+// 버튼·링크가 아닌 곳을 누르면 상자의 화면으로 간다
+document.addEventListener('click', e => {
+  const card = e.target.closest('[data-go]');
+  if (card && !e.target.closest('a, button, input, label, summary')) location.hash = card.dataset.go;
+});
+
 // 화면마다 함수 하나. 다른 화면은 views-office.js 에서 더한다
 const views = {
   home() {
@@ -364,10 +383,10 @@ const views = {
     return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, `${md(today())}`, addButton) + searchBox() +
       `<div class="grid">
         ${todayCard()}
-        <section class="card"><h2>오늘 할 일 ${now.length}</h2>${list(now.map(taskRow), '오늘까지인 일이 없어요.')}</section>
-        <section class="card"><h2>7일 안 마감 ${soon.length}</h2>${list(soon.map(taskRow), '곧 마감인 일이 없어요.')}</section>
-        ${approvals ? `<section class="card"><h2>${approver() ? '결재할 것' : '결재 기다림'} ${waiting().length}</h2>${list(waiting().slice(0, 5).map(a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a>${newTag('approvals', a.id)}<span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`), '기다리는 결재가 없어요.')}</section>` : ''}
-        ${notices ? `<section class="card"><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${list(notices.slice(0, 5).map(noticeRow), '새 공지가 없어요.')}</section>` : ''}
+        <section class="card" data-go="projects">${goTitle('projects', `오늘 할 일 ${now.length}`)}${newest(now, taskRow, '오늘까지인 일이 없어요.')}</section>
+        <section class="card" data-go="projects">${goTitle('projects', `7일 안 마감 ${soon.length}`)}${newest(soon, taskRow, '곧 마감인 일이 없어요.')}</section>
+        ${approvals ? `<section class="card" data-go="approval">${goTitle('approval', `${approver() ? '결재할 것' : '결재 기다림'} ${waiting().length}`)}${newest(waiting(), a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a>${newTag('approvals', a.id)}<span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`, '기다리는 결재가 없어요.')}</section>` : ''}
+        ${notices ? `<section class="card" data-notices><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${noticeList()}</section>` : ''}
       </div>`;
   }
 };
@@ -862,7 +881,7 @@ function eventRow(e) {
 }
 
 // 홈: 오늘 일정과 자리에 없는 사람
-const todayCard = () => events ? `<section class="card"><h2>오늘 일정 ${eventsOn(today()).length}</h2>${list(eventsOn(today()).map(eventRow), '오늘은 잡힌 일정이 없어요.')}</section>` : '';
+const todayCard = () => events ? `<section class="card" data-go="schedule">${goTitle('schedule', `오늘 일정 ${eventsOn(today()).length}`)}${newest(eventsOn(today()), e => eventRow(e), '오늘은 잡힌 일정이 없어요.')}</section>` : '';
 
 views.schedule = () => {
   const y = month.getFullYear(), m = month.getMonth();
