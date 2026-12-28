@@ -138,6 +138,12 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .who-0 { background: var(--who-0); } .who-1 { background: var(--who-1); } .who-2 { background: var(--who-2); } .who-3 { background: var(--who-3); }
 .who-4 { background: var(--who-4); } .who-5 { background: var(--who-5); } .who-6 { background: var(--who-6); } .who-7 { background: var(--who-7); }
 .rows li.on { background: var(--fill); }
+.event-title { font-size: var(--text-lg); font-weight: 700; }
+.event-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: baseline; margin: 6px 0 0; }
+.event-info dt { font-size: var(--text-xs); color: var(--text-muted); }
+.event-info dd { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
+.event-when { font-size: var(--text-md); font-weight: 600; }
+.person { padding: 1px 10px; border-radius: var(--radius-full); background: var(--fill-strong); font-size: var(--text-sm); font-weight: 600; }
 
 /* 일정 종류: 회의, 외근, 휴가, 기타 */
 .day .ev-1 { background: var(--warning-soft); color: var(--warning); }

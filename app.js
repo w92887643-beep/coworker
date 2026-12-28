@@ -833,7 +833,10 @@ const EVENT_BADGE = { 회의: 'b-doing', 외근: 'b-check', 휴가: 'b-done', �
 const period = (from, to) => from === to ? md(from) : `${md(from)} ~ ${md(to)}`;
 const eventsOn = key => (events ?? []).filter(e => e.start_date <= key && key <= e.end_date)
   .sort((a, b) => (a.start_time ?? '').localeCompare(b.start_time ?? ''));
-const whoOf = e => e.attendees.filter(id => people.some(p => p.id === id)).map(nameOf).join(', ');
+// 참석자는 직급순(대표·팀장·과장·대리·사원, 그 밖), 같으면 이름순
+const rankOrder = id => { const at = RANKS.indexOf(people.find(p => p.id === id)?.job_title); return at < 0 ? RANKS.length : at; };
+const attendeesOf = e => e.attendees.filter(id => people.some(p => p.id === id)).sort((a, b) => rankOrder(a) - rankOrder(b) || nameOf(a).localeCompare(nameOf(b), 'ko'));
+const whoOf = e => attendeesOf(e).map(nameOf).join(', ');
 const eventTitle = e => e.kind === '휴가' && whoOf(e) ? `${whoOf(e)} 휴가` : e.title;
 const eventTime = e => !e.start_time ? '' : e.end_time ? `${e.start_time.slice(0, 5)}~${e.end_time.slice(0, 5)}` : `${e.start_time.slice(0, 5)}부터`;
 // 승인된 휴가는 고치지 않고, 취소(삭제)만 팀장·관리자가 한다
@@ -843,7 +846,7 @@ const canEditEvent = e => !e.approval_id && (manager() || e.created_by === me.id
 let pickedEvent = 0;
 const whoColor = id => [...people].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id.localeCompare(b.id)).findIndex(p => p.id === id) % 8;
 function whoDots(e, attrs = '') {
-  const ids = e.attendees.filter(id => people.some(p => p.id === id));
+  const ids = attendeesOf(e);
   const dot = (cls, letter, name) => `<span class="who ${cls}" title="${esc(`${name} · ${e.title}`)}" ${attrs}>${esc(letter)}</span>`;
   return ids.length ? ids.map(id => dot(`who-${whoColor(id)}`, nameOf(id).slice(0, 1), nameOf(id))).join('') : dot('who-team', '팀', '팀 전체');
 }
@@ -851,7 +854,10 @@ function whoDots(e, attrs = '') {
 function eventRow(e) {
   const action = canEditEvent(e) ? `<button class="btn btn-quiet" data-act="editEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 수정">수정</button>`
     : e.approval_id && manager() ? `<button class="btn btn-quiet" data-act="removeEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 삭제">삭제</button>` : '';
-  return `<li class="${e.id === pickedEvent ? 'on' : ''}"><span class="whos">${whoDots(e)}</span><div class="grow">${esc(eventTitle(e))}${newTag('events', e.id)}<span class="sub">${esc([period(e.start_date, e.end_date), eventTime(e), e.kind === '휴가' ? '' : whoOf(e) || '팀 전체'].filter(Boolean).join(' · '))}</span></div>
+  const names = attendeesOf(e).map(nameOf);
+  return `<li class="event ${e.id === pickedEvent ? 'on' : ''}"><div class="grow"><strong class="event-title">${esc(eventTitle(e))}</strong>${newTag('events', e.id)}
+      <dl class="event-info"><dt>기간</dt><dd class="event-when">${esc([period(e.start_date, e.end_date), eventTime(e)].filter(Boolean).join(' '))}</dd>
+      <dt>참석</dt><dd>${(names.length ? names : ['팀 전체']).map(n => `<span class="person">${esc(n)}</span>`).join('')}</dd></dl></div>
     <span class="badge ${EVENT_BADGE[e.kind]}">${e.kind}</span>${action}</li>`;
 }
 
