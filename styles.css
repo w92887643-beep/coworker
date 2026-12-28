@@ -163,6 +163,15 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .who-0 { background: var(--who-0); } .who-1 { background: var(--who-1); } .who-2 { background: var(--who-2); } .who-3 { background: var(--who-3); }
 .who-4 { background: var(--who-4); } .who-5 { background: var(--who-5); } .who-6 { background: var(--who-6); } .who-7 { background: var(--who-7); }
 .rows li.on { background: var(--fill); }
+/* 고른 일정의 배경은 상자 끝까지 채운다. 홈이나 일정이 하나뿐인 날에는 칠하지 않는다 */
+.rows li.event.on { background: transparent; }
+.pager-at { display: none; }
+.split .rows li.event.on:not(:only-child) { margin: 0 -16px; padding-left: 16px; padding-right: 16px; background: var(--fill); }
+.card.backup { padding-bottom: 16px; gap: 8px; }
+.picker { display: flex; flex-direction: column; padding: 4px 8px 8px; border-top: 0.5px solid var(--line); }
+.picker button { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: left; }
+.picker button[aria-pressed="true"] { background: var(--fill); color: var(--link); font-weight: 600; }
+.picker button[aria-pressed="true"]::after { content: "✓"; }
 .event-title { font-size: var(--text-lg); font-weight: 700; }
 .event-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: baseline; margin: 6px 0 0; }
 .event-info dt { font-size: var(--text-xs); color: var(--text-muted); }
@@ -413,6 +422,11 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   /* 창은 아래의 '취소'로 닫는다. 제목이 가운데 오도록 자리는 남긴다 */
   .close { visibility: hidden; width: 52px; height: 44px; }
   .head h1 { white-space: nowrap; }
+  /* 아이폰의 기본 선택 창은 엉뚱한 곳에 떠서, 줄을 누르면 창 안에 목록을 펼친다(dialog.js) */
+  #dlg-body select { pointer-events: none; }
+  .split .rows.pager { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .split .rows.pager li.event { flex: 0 0 100%; align-content: flex-start; margin: 0; padding-left: 0; padding-right: 0; border: 0; background: transparent; scroll-snap-align: start; scroll-snap-stop: always; }
+  .pager-at { display: block; margin: 0 0 4px; text-align: center; }
   .day { min-height: 46px; align-items: center; padding-left: 0; padding-right: 0; }
   .day .num { align-self: center; }
   .day .ev { display: none; }

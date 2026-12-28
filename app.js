@@ -21,11 +21,12 @@ let loadSeq = 0;        // 저장보다 먼저 시작한 불러오기 결과는 
 let needServer = false; // 저장 결과를 화면 자료에 바로 반영하지 못한 때
 let fresh = false, loading = null; // 서버에서 자료를 다 받았는지, 지금 받는 중인 요청
 
-async function call(path, { method = 'GET', body, token, prefer } = {}) {
+async function call(path, { method = 'GET', body, token, prefer, keepalive } = {}) {
   const headers = { apikey: KEY, 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (prefer) headers.Prefer = prefer;
-  const res = await fetch(BASE + path, { method, headers, body: body && JSON.stringify(body) });
+  // 앱이 뒤에 가 있는 동안 끊긴 요청을 끝없이 기다리지 않는다
+  const res = await fetch(BASE + path, { method, headers, body: body && JSON.stringify(body), keepalive, signal: AbortSignal.timeout?.(20000) });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw Object.assign(new Error(data?.error || data?.msg || data?.message || data?.error_description || `HTTP ${res.status}`), { status: res.status, code: data?.error_code || data?.code });
@@ -71,7 +72,7 @@ async function write(method, table, body, id) {
 const explain = e => {
   if (e.status === 402) return '서버 사용이 제한되어 있어요. Supabase 요금제와 용량을 확인해 주세요.';
   if (e.status === 401 || e.status === 403 || e.code === '42501') return '권한이 없어요. 다시 로그인해 보세요.';
-  if (e instanceof TypeError) return '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
+  if (e instanceof TypeError || e.name === 'TimeoutError') return '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
   return e.message;
 };
 
@@ -171,7 +172,8 @@ $('#dialog').addEventListener('close', () => $('#dialog').querySelectorAll('inpu
 
 // ---------- 휴대폰 알림 ----------
 const pushSupported = () => location.protocol !== 'file:' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-const pushCall = body => api('/functions/v1/notify', { method: 'POST', body });
+// keepalive: 저장하자마자 다른 앱으로 넘어가도 알림 요청은 끝까지 보낸다
+const pushCall = body => api('/functions/v1/notify', { method: 'POST', body, keepalive: true });
 // 알림이 실패해도 저장은 그대로 둔다
 const notify = (type, id) => { if (ready6()) pushCall({ type, id }).catch(() => {}); };
 const subscription = async () => pushSupported() ? (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
@@ -424,7 +426,7 @@ Object.assign(views, {
         ${avatar(p)}<div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title, p.phone].filter(Boolean).join(' · ') || ROLES[p.role])}</span></div>
         ${p.active ? '' : `<span class="badge b-check">${p.left_on ? '퇴사' : '꺼짐'}</span>`}<a class="btn" href="#admin/${p.id}">보기</a></li>`).join('')}</ul>
         <p class="sub" id="none" ${shown.some(matches) ? 'hidden' : ''}>찾는 직원이 없어요.</p></section>
-        ${me.role === 'admin' ? `<section class="card field"><h2>백업</h2><p class="sub">${backupStatus()}</p><button class="btn" data-act="backup">백업 내려받기</button></section>` : ''}
+        ${me.role === 'admin' ? `<section class="card field backup"><h2>백업</h2><p class="sub">${backupStatus()}</p><button class="btn" data-act="backup">백업 내려받기</button></section>` : ''}
       </div>`;
   }
 });
@@ -603,6 +605,25 @@ form.onsubmit = async e => {
     ok.disabled = false;
   }
 };
+// 휴대폰: 고르는 칸을 누르면 그 아래에 목록을 펼치고, 고르면 바로 바뀐다
+$('#dlg-body').addEventListener('click', e => {
+  const chosen = e.target.closest('.picker button');
+  if (chosen) {
+    const select = chosen.parentElement.previousElementSibling.querySelector('select');
+    select.value = chosen.dataset.value;
+    chosen.parentElement.remove();
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
+  const row = e.target.closest('label'), select = row?.querySelector('select');
+  if (!select || wideQuery.matches) return;
+  e.preventDefault();
+  const open = row.nextElementSibling?.matches('.picker');
+  $('#dlg-body .picker')?.remove();
+  if (open) return;
+  row.insertAdjacentHTML('afterend', `<div class="picker">${[...select.options].map(o => `<button type="button" data-value="${esc(o.value)}" aria-pressed="${o.selected}">${esc(o.textContent)}</button>`).join('')}</div>`);
+  row.nextElementSibling.scrollIntoView({ block: 'nearest' });
+});
 $('#dlg-cancel').onclick = $('#dlg-close').onclick = () => dialog.close();
 
 let timer;
@@ -862,6 +883,18 @@ main.addEventListener('input', e => {
   $('#none').hidden = rows.some(li => !li.hidden);
 });
 // 메뉴를 누르면 가진 자료로 바로 그리고, 새 자료는 뒤에서 받는다
+// 휴대폰에서 다른 앱을 쓰다 돌아오거나 인터넷이 다시 연결되면 새 자료를 받는다
+// 앱을 보면 아이콘의 알림 숫자를 지운다
+function clearBadge() {
+  if (document.hidden) return;
+  navigator.clearAppBadge?.().catch(() => {});
+  window.caches?.delete('novaris-badge').catch(() => {});
+}
+clearBadge();
+navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+const catchUp = () => { clearBadge(); if (!document.hidden && session && me?.active && !appBox.hidden) reload(true); };
+document.addEventListener('visibilitychange', catchUp);
+addEventListener('online', catchUp);
 addEventListener('hashchange', () => { if (me?.active && !appBox.hidden) { render(); reload(true); } });
 
 // ---------- 일정: 달력, 회의·외근·휴가 ----------
@@ -908,7 +941,7 @@ function eventRow(e) {
   const action = canEditEvent(e) ? `<button class="btn btn-quiet" data-act="editEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 수정">수정</button>`
     : e.approval_id && manager() ? `<button class="btn btn-quiet" data-act="removeEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 삭제">삭제</button>` : '';
   const names = attendeesOf(e).map(nameOf);
-  return `<li class="event ${e.id === pickedEvent ? 'on' : ''}"><div class="grow"><strong class="event-title">${esc(eventTitle(e))}</strong>${newTag('events', e.id)}
+  return `<li class="event ${e.id === pickedEvent ? 'on' : ''}" data-event="${e.id}"><div class="grow"><strong class="event-title">${esc(eventTitle(e))}</strong>${newTag('events', e.id)}
       <dl class="event-info"><dt>기간</dt><dd class="event-when">${esc([period(e.start_date, e.end_date), eventTime(e)].filter(Boolean).join(' '))}</dd>
       <dt>참석</dt><dd>${(names.length ? names : ['팀 전체']).map(n => `<span class="person">${esc(n)}</span>`).join('')}</dd>${resourceNames(e.resources).length ? `<dt>장비</dt><dd>${resourceNames(e.resources).map(n => `<span class="person">${esc(n)}</span>`).join('')}</dd>` : ''}</dl></div>
     <span class="badge ${EVENT_BADGE[e.kind]}">${e.kind}</span>${action}</li>`;
@@ -953,7 +986,7 @@ views.schedule = () => {
         <div class="cal">${cells}</div>
       </section>
       <section class="card"><h2>${md(picked)}</h2>
-        ${events ? `<h3 class="group-title">일정</h3>${list(eventsOn(picked).filter(visible).map(eventRow), '이날 일정이 없어요.')}<h3 class="group-title field">할 일 마감</h3>` : ''}
+        ${events ? `<h3 class="group-title">일정</h3>${eventPages(eventsOn(picked).filter(visible))}<h3 class="group-title field">할 일 마감</h3>` : ''}
         ${list(shown.filter(t => t.due === picked).map(taskRow), '이날 마감인 일이 없어요.')}</section>
     </div>`;
 };
@@ -1014,6 +1047,27 @@ function resourceDialog() {
       if (name) await write('POST', 'resources', { kind: d.kind, name });
     });
 }
+
+// 휴대폰에서는 그날 일정을 한 장씩 옆으로 넘겨 본다. 다시 그려도 보던 장을 유지한다
+const pageLabel = (at, all) => `${at + 1} / ${all} · 옆으로 밀어 보기`;
+function eventPages(items) {
+  if (!items.length) return list([], '이날 일정이 없어요.');
+  const at = Math.max(0, items.findIndex(e => e.id === pickedEvent));
+  return `<ul class="rows pager">${items.map(eventRow).join('')}</ul>${items.length > 1 ? `<p class="pager-at sub">${pageLabel(at, items.length)}</p>` : ''}`;
+}
+main.addEventListener('scroll', e => {
+  const box = e.target;
+  if (!box.matches?.('.pager') || !box.clientWidth || box.scrollWidth <= box.clientWidth) return;
+  const at = Math.round(box.scrollLeft / box.clientWidth), shown = box.children[at];
+  if (!shown) return;
+  pickedEvent = +shown.dataset.event;
+  const label = box.nextElementSibling;
+  if (label) label.textContent = pageLabel(at, box.children.length);
+}, true);
+new MutationObserver(() => {
+  const box = main.querySelector('.pager'), row = box?.querySelector(`[data-event="${pickedEvent}"]`);
+  if (row) box.scrollLeft = [...box.children].indexOf(row) * box.clientWidth;
+}).observe(main, { childList: true });
 
 const eventOf = el => events.find(e => e.id === +el.dataset.id);
 Object.assign(actions, {
