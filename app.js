@@ -211,6 +211,7 @@ let secrets = [], search = '';
 let approvals = [], notices = [], tab = 'wait';
 let links = [], linkSearch = '';
 let events = [];  // 07_일정.sql 적용 전에는 null
+let resources = [];  // 장비·차량. 14_책임자_예약.sql 적용 전에는 null(책임자 권한도 그때부터)
 const draft = { memo: '', plan: '', from: null, comment: {}, daily: {} };
 let reads = [];  // 공지 읽음. 10_편의.sql 적용 전에는 null
 let daily = [];  // 일일 보고. 09_보고.sql 적용 전에는 null
@@ -218,19 +219,22 @@ let comments = [];  // 08_과업상세.sql 적용 전에는 null
 let month = new Date(), picked = today(), scope = 'all', loadError = '';
 
 const manager = () => me.role === 'admin' || me.role === 'lead';
-const canEdit = t => manager() || t.assignee === me.id;
-const canDelete = t => manager() || (t.assignee === me.id && t.created_by === me.id);
+// 책임자는 자기 과업의 단계를 옮기고 할 일을 나눈다
+const owns = p => !!resources && !!p && p.owner === me.id && !p.archived;
+const ownsOf = t => owns(projects.find(p => p.id === t.project_id));
+const canEdit = t => manager() || t.assignee === me.id || ownsOf(t);
+const canDelete = t => manager() || (t.created_by === me.id && (t.assignee === me.id || ownsOf(t)));
 const nameOf = id => people.find(p => p.id === id)?.name ?? '알 수 없음';
 const projectOf = id => projects.find(p => p.id === id)?.name ?? '';
 
 // 방금 저장한 행을 서버를 다시 읽기 전에 화면 자료에 반영한다. 순서는 뒤이은 불러오기가 맞춘다
 function patch(method, table, row, id) {
-  const list = { tasks, projects, approvals, notices, links, events, comments, daily_reports: daily, notice_reads: reads, profiles: people }[table];
+  const list = { tasks, projects, approvals, notices, links, events, comments, daily_reports: daily, notice_reads: reads, profiles: people, resources }[table];
   if (!list) return;
   const at = list.findIndex(x => x.id === id);
   if (method === 'DELETE') { if (at >= 0) list.splice(at, 1); }
   else if (method === 'PATCH') { if (at >= 0) Object.assign(list[at], row); }
-  else ['tasks', 'projects', 'events'].includes(table) ? list.push(row) : list.unshift(row);
+  else ['tasks', 'projects', 'events', 'resources'].includes(table) ? list.push(row) : list.unshift(row);
 }
 
 async function load() {
@@ -249,9 +253,10 @@ async function load() {
     optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc'), optional('notice_reads', 'notice_id.desc,user_id.asc'),
     selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
-    me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : []]);
+    me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : [],
+    optional('resources', 'name.asc,id.asc')]);
   if (seq !== loadSeq || session?.user.id !== myId) return;
-  [people, approvals, notices, links, events, comments, daily, reads, projects, tasks, secrets] = got;
+  [people, approvals, notices, links, events, comments, daily, reads, projects, tasks, secrets, resources] = got;
   me = people.find(p => p.id === myId);
   fresh = true;
   remember();
@@ -259,14 +264,14 @@ async function load() {
 
 // 개인정보 칸(profile_private)은 두지 않는다
 function remember() {
-  try { localStorage.setItem(CACHE, JSON.stringify({ v: 1, id: me.id, data: [people, approvals, notices, links, events, comments, daily, reads, projects, tasks] })); }
+  try { localStorage.setItem(CACHE, JSON.stringify({ v: 2, id: me.id, data: [people, approvals, notices, links, events, comments, daily, reads, projects, tasks, resources] })); }
   catch { localStorage.removeItem(CACHE); }
 }
 function recall() {
   try {
     const kept = JSON.parse(localStorage.getItem(CACHE));
-    if (kept?.v !== 1 || kept.id !== session.user.id) return false;
-    [people, approvals, notices, links, events, comments, daily, reads, projects, tasks] = kept.data;
+    if (kept?.v !== 2 || kept.id !== session.user.id) return false;
+    [people, approvals, notices, links, events, comments, daily, reads, projects, tasks, resources] = kept.data;
     me = people.find(p => p.id === kept.id);
     return !!me?.active;
   } catch { return false; }
@@ -357,12 +362,16 @@ function taskRow(t) {
 const newestFirst = items => [...items].sort((a, b) => b.id - a.id);
 const newest = (items, row, empty) => list(newestFirst(items).slice(0, 1).map(row), empty);
 const goTitle = (to, title) => `<h2><a class="go" href="#${to}">${title}</a></h2>`;
-let noticesOpen = false; // 펼친 공지는 다시 그려도 펼쳐 둔다
-function noticeList() {
-  const [first, ...rest] = newestFirst(notices);
-  return list(first ? [noticeRow(first)] : [], '새 공지가 없어요.') + (rest.length ? `<details class="pj-fold" ${noticesOpen ? 'open' : ''}><summary>${rest.length}건 더 보기</summary>${list(rest.map(noticeRow), '')}</details>` : '');
+// 첫 줄만 보이고 나머지는 접는다. 펼친 상자는 다시 그려도 펼쳐 둔다
+const opened = new Set();
+function folded(key, items, row, empty) {
+  const [first, ...rest] = items;
+  return list(first ? [row(first)] : [], empty) + (rest.length ? `<details class="pj-fold" data-more="${key}" ${opened.has(key) ? 'open' : ''}><summary>${rest.length}건 더 보기</summary>${list(rest.map(row), '')}</details>` : '');
 }
-document.addEventListener('toggle', e => { if (e.target.closest?.('[data-notices]')) noticesOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => {
+  const key = e.target.dataset?.more;
+  if (key) opened[e.target.open ? 'add' : 'delete'](key);
+}, true);
 // 버튼·링크가 아닌 곳을 누르면 상자의 화면으로 간다
 document.addEventListener('click', e => {
   const card = e.target.closest('[data-go]');
@@ -374,16 +383,19 @@ const views = {
   home() {
     const open = tasks.filter(t => t.status !== 'done');
     const mine = open.filter(t => t.assignee === me.id);
-    const now = mine.filter(t => t.due <= today());
+    const now = mine.filter(t => t.due === today());
+    // 지연된 일은 오래된 것부터. 팀장·관리자는 팀 전체를 본다
+    const late = (manager() ? open : mine).filter(t => t.due < today()).sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
     const limit = new Date(); limit.setDate(limit.getDate() + 7);
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
     return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, '', `<strong class="head-date">${md(today())}</strong>`) + searchBox() +
       `<div class="grid">
         ${todayCard()}
+        ${late.length ? `<section class="card"><h2>지연된 일 ${late.length}</h2>${folded('late', late, taskRow, '')}</section>` : ''}
         <section class="card" data-go="projects">${goTitle('projects', `오늘 할 일 ${now.length}`)}${newest(now, taskRow, '오늘까지인 일이 없어요.')}</section>
         <section class="card" data-go="projects">${goTitle('projects', `7일 안 마감 ${soon.length}`)}${newest(soon, taskRow, '곧 마감인 일이 없어요.')}</section>
         ${approvals ? `<section class="card" data-go="approval">${goTitle('approval', `${approver() ? '결재할 것' : '결재 기다림'} ${waiting().length}`)}${newest(waiting(), a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a>${newTag('approvals', a.id)}<span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`, '기다리는 결재가 없어요.')}</section>` : ''}
-        ${notices ? `<section class="card" data-notices><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${noticeList()}</section>` : ''}
+        ${notices ? `<section class="card" data-notices><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${folded('notices', newestFirst(notices), noticeRow, '새 공지가 없어요.')}</section>` : ''}
       </div>`;
   }
 };
@@ -425,7 +437,9 @@ const approvalItem = a => `<li><div class="grow">${esc(a.title)}${newTag('approv
           ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`;
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'] };
-const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${APPROVAL[a.status][0]}</span>`;
+// 기다리는 결재는 누구 차례인지 함께 보여 준다
+const approvalState = a => a.status !== 'wait' ? APPROVAL[a.status][0] : noApprover(a) ? '결재자 없음' : `${approverRank(a.requester)} ${APPROVAL.wait[0]}`;
+const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${approvalState(a)}</span>`;
 // 결재라인은 권한이 아니라 직급으로 정한다(실제 제한은 DB 함수가 한다)
 // 사원·대리·과장 → 팀장, 팀장 → 대표, 대표 → 바로 승인
 const RANKS = ['대표', '팀장', '과장', '대리', '사원'];
@@ -603,10 +617,13 @@ const required = (label, name, value, max) => `<label class="field">${label}<inp
 function taskDialog(t, stage) {
   const open = projects.filter(p => !p.archived || p.id === t?.project_id);
   if (!open.length) return toast(manager() ? '과업을 먼저 만들어 주세요.' : '아직 과업이 없어요. 팀장에게 요청해 주세요.');
-  const who = manager() ? people.filter(p => p.active || p.id === t?.assignee) : [me];
+  // 팀장·관리자와 그 과업의 책임자는 누구에게나 맡길 수 있다
+  const whoFor = id => manager() || owns(projects.find(p => p.id === id)) ? people.filter(p => p.active || p.id === t?.assignee) : [me];
+  const first = t?.project_id ?? open.find(p => p.id === currentProject()?.id)?.id ?? open[0].id;
+  const who = whoFor(first);
   openDialog(t ? '할 일 수정' : '할 일 추가', '저장', `<div class="group">
     ${required('할 일', 'title', t?.title ?? '', 200)}
-    <label class="field">과업<select name="project_id">${open.map(p => option(p.id, p.name, t?.project_id ?? currentProject()?.id)).join('')}</select></label>
+    <label class="field">과업<select name="project_id">${open.map(p => option(p.id, p.name, first)).join('')}</select></label>
     ${stagesReady() ? '<label class="field stage-pick">단계<select name="stage"></select></label>' : ''}
     <label class="field">담당자<select name="assignee">${who.map(p => option(p.id, p.name, t?.assignee ?? me.id)).join('')}</select></label>
     <label class="field">마감일<input type="date" name="due" value="${t?.due ?? (page() === 'schedule' ? picked : today())}" required></label>
@@ -617,6 +634,11 @@ function taskDialog(t, stage) {
       if (!t && d.assignee !== me.id) notify('task', row.id);
     });
   if (stagesReady()) bindStage(t, stage);
+  const projectBox = $('#dlg-body [name=project_id]'), assigneeBox = $('#dlg-body [name=assignee]');
+  projectBox.addEventListener('change', () => {
+    const next = whoFor(+projectBox.value), keep = next.some(p => p.id === assigneeBox.value) ? assigneeBox.value : me.id;
+    assigneeBox.innerHTML = next.map(p => option(p.id, p.name, keep)).join('');
+  });
   const remove = $('#remove');
   if (remove) remove.onclick = () => {
     dialog.close();
@@ -867,13 +889,27 @@ function whoDots(e, attrs = '') {
   return ids.length ? ids.map(id => dot(`who-${whoColor(id)}`, nameOf(id).slice(0, 1), nameOf(id))).join('') : dot('who-team', '팀', '팀 전체');
 }
 
+// ----- 장비·차량 예약 (14_책임자_예약.sql) -----
+const resourceNames = ids => (resources ?? []).filter(r => ids?.includes(r.id)).map(r => r.name);
+// 시각이 없으면 하루 종일로 본다. 끝나는 때와 시작하는 때가 같으면 겹치지 않는다
+const bookedAt = (date, time, whole) => `${date} ${time?.slice(0, 5) || whole}`;
+function bookingClash(next, id) {
+  for (const e of events) {
+    if (e.id === id || !(bookedAt(e.start_date, e.start_time, '00:00') < bookedAt(next.end_date, next.end_time, '24:00')
+      && bookedAt(next.start_date, next.start_time, '00:00') < bookedAt(e.end_date, e.end_time, '24:00'))) continue;
+    const [name] = resourceNames(next.resources.filter(r => e.resources?.includes(r)));
+    if (name) return `${name}은(는) 그 시간에 '${eventTitle(e)}' 일정에 잡혀 있어요.`;
+  }
+  return '';
+}
+
 function eventRow(e) {
   const action = canEditEvent(e) ? `<button class="btn btn-quiet" data-act="editEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 수정">수정</button>`
     : e.approval_id && manager() ? `<button class="btn btn-quiet" data-act="removeEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 삭제">삭제</button>` : '';
   const names = attendeesOf(e).map(nameOf);
   return `<li class="event ${e.id === pickedEvent ? 'on' : ''}"><div class="grow"><strong class="event-title">${esc(eventTitle(e))}</strong>${newTag('events', e.id)}
       <dl class="event-info"><dt>기간</dt><dd class="event-when">${esc([period(e.start_date, e.end_date), eventTime(e)].filter(Boolean).join(' '))}</dd>
-      <dt>참석</dt><dd>${(names.length ? names : ['팀 전체']).map(n => `<span class="person">${esc(n)}</span>`).join('')}</dd></dl></div>
+      <dt>참석</dt><dd>${(names.length ? names : ['팀 전체']).map(n => `<span class="person">${esc(n)}</span>`).join('')}</dd>${resourceNames(e.resources).length ? `<dt>장비</dt><dd>${resourceNames(e.resources).map(n => `<span class="person">${esc(n)}</span>`).join('')}</dd>` : ''}</dl></div>
     <span class="badge ${EVENT_BADGE[e.kind]}">${e.kind}</span>${action}</li>`;
 }
 
@@ -898,8 +934,9 @@ views.schedule = () => {
       <span class="num">${date.getDate()}</span>${dots ? `<span class="whos">${dots}</span>` : ''}${due.slice(0, 2).map(t => `<span class="ev">${esc(t.title)}</span>`).join('')}
       ${due.length > 2 ? `<span class="ev">외 ${due.length - 2}건</span>` : ''}${due.length ? `<span class="dots">${due.length}건</span>` : ''}</button>`;
   }
+  const stock = resources && manager() ? '<button class="btn" data-act="resources">장비·차량</button> ' : '';
   const actionsBar = events
-    ? `<div><button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
+    ? `<div>${stock}<button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
     : addButton;
   const hint = !events && me.role === 'admin' ? '<p class="sunken">회의·외근·휴가 일정을 쓰려면 supabase/07_일정.sql 을 먼저 실행해 주세요.</p>' : '';
   return head('일정', events ? '<span class="desc">일정과 할 일 마감을 함께 보여 줍니다</span>' : '<span class="desc">마감일 기준으로 보여 줍니다</span>', actionsBar) + hint +
@@ -924,6 +961,7 @@ function eventDialog(e) {
   const day = page() === 'schedule' ? picked : today();
   const attending = e?.attendees ?? [];
   const who = people.filter(p => p.active || attending.includes(p.id));
+  const stock = resources ?? [], booked = e?.resources ?? [];
   const input = (label, name, type, value, need = '') => `<label class="field">${label}<input type="${type}" name="${name}" value="${esc(value ?? '')}" ${need}></label>`;
   openDialog(e ? '일정 수정' : '일정 추가', '저장', `<div class="group">
     <label class="field">종류<select name="kind">${kinds.map(k => option(k, k, e?.kind)).join('')}</select></label>
@@ -933,14 +971,22 @@ function eventDialog(e) {
     ${input('시작 시각', 'start_time', 'time', e?.start_time?.slice(0, 5))}
     ${input('끝 시각', 'end_time', 'time', e?.end_time?.slice(0, 5))}</div>
     <h3 class="group-title">참석자 (고르지 않으면 팀 전체)</h3>
-    <div class="group checks">${who.map(p => `<label><input type="checkbox" value="${esc(p.id)}" ${attending.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div>
+    <div class="group checks people">${who.map(p => `<label><input type="checkbox" value="${esc(p.id)}" ${attending.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div>
+    ${stock.length ? `<h3 class="group-title">장비·차량</h3>
+    <div class="group checks stock">${stock.map(r => `<label><input type="checkbox" value="${r.id}" ${booked.includes(r.id) ? 'checked' : ''}>${esc(r.name)}</label>`).join('')}</div>` : ''}
     ${e ? '<p><button class="btn btn-danger" type="button" id="remove">삭제</button></p>' : ''}`,
     async d => {
       if (d.end_date < d.start_date) throw new Error('끝나는 날이 시작일보다 빨라요.');
       if (d.end_time && !d.start_time) throw new Error('시작 시각도 적어 주세요.');
       if (d.end_time && d.start_date === d.end_date && d.end_time < d.start_time) throw new Error('끝 시각이 시작 시각보다 빨라요.');
-      const attendees = [...document.querySelectorAll('#dlg-body .checks input:checked')].map(i => i.value);
-      await write(e ? 'PATCH' : 'POST', 'events', { kind: d.kind, title: d.title.trim(), start_date: d.start_date, end_date: d.end_date, start_time: d.start_time || null, end_time: d.end_time || null, attendees }, e?.id);
+      const checked = box => [...document.querySelectorAll(`#dlg-body .${box} input:checked`)].map(i => i.value);
+      const row = { kind: d.kind, title: d.title.trim(), start_date: d.start_date, end_date: d.end_date, start_time: d.start_time || null, end_time: d.end_time || null, attendees: checked('people') };
+      if (resources) {
+        row.resources = checked('stock').map(Number);
+        const clash = bookingClash(row, e?.id);
+        if (clash) throw new Error(clash);
+      }
+      await write(e ? 'PATCH' : 'POST', 'events', row, e?.id);
     });
   const from = $('#dlg-body [name=start_date]'), to = $('#dlg-body [name=end_date]');
   from.onchange = () => { if (to.value < from.value) to.value = from.value; };
@@ -953,9 +999,24 @@ function removeEventDialog(e) {
     ${e.approval_id ? '<p class="sub">결재 기록은 남아요. 다시 올리려면 휴가를 새로 신청해야 해요.</p>' : ''}`, () => write('DELETE', 'events', undefined, e.id));
 }
 
+function resourceDialog() {
+  openDialog('장비·차량 관리', '저장', `${resources.length ? `<h3 class="group-title">지울 것을 고르세요</h3>
+    <div class="group checks">${resources.map(r => `<label><input type="checkbox" value="${r.id}">${esc(`${r.name} (${r.kind})`)}</label>`).join('')}</div>` : ''}
+    <div class="group"><label class="field">새 이름<input name="name" maxlength="40" placeholder="예: 스타렉스 12가3456"></label>
+    <label class="field">종류<select name="kind">${option('장비', '장비')}${option('차량', '차량')}</select></label></div>`,
+    async d => {
+      const gone = [...document.querySelectorAll('#dlg-body .checks input:checked')].map(i => +i.value), name = d.name.trim();
+      if (!gone.length && !name) throw new Error('새 이름을 적거나 지울 것을 골라 주세요.');
+      if (resources.some(r => r.name === name)) throw new Error('같은 이름이 이미 있어요.');
+      for (const id of gone) await write('DELETE', 'resources', undefined, id);
+      if (name) await write('POST', 'resources', { kind: d.kind, name });
+    });
+}
+
 const eventOf = el => events.find(e => e.id === +el.dataset.id);
 Object.assign(actions, {
   addEvent: () => eventDialog(),
+  resources: () => resourceDialog(),
   editEvent: el => eventDialog(eventOf(el)),
   removeEvent: el => removeEventDialog(eventOf(el)),
 });
@@ -1018,7 +1079,7 @@ function stageCards(p, own) {
   const add = name => p.archived ? '' : `<button class="btn" data-act="addTask" data-stage="${esc(name)}">할 일 추가</button>`;
   const card = (title, rows, button, cls = '') => `<section class="card ${cls}"><div class="cal-head"><h2>${title}</h2>${button}</div>${list(rows.map(taskRow), '할 일이 없어요.')}</section>`;
   const other = own.filter(t => !names.includes(t.stage));
-  const moves = manager() && !p.archived ? `<div class="dlg-actions">${now ? `<button class="btn" data-act="moveStage" data-id="${p.id}" data-v="-1">이전 단계로</button>` : ''}
+  const moves = (manager() || owns(p)) && !p.archived ? `<div class="dlg-actions">${now ? `<button class="btn" data-act="moveStage" data-id="${p.id}" data-v="-1">이전 단계로</button>` : ''}
     ${now < names.length ? `<button class="btn btn-primary" data-act="moveStage" data-id="${p.id}" data-v="1">${now === names.length - 1 ? '과업 완료' : '다음 단계로'}</button>` : ''}</div>` : '';
   return `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}</div>
       ${progressBar(p)}<ol class="stages">${names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓ ' : ''}${esc(n)}</li>`).join('')}</ol>${moves}</section>
@@ -1039,6 +1100,15 @@ function bindStage(t, wanted) {
   fill();
 }
 
+// 옛 이름 → 새 이름. 없어진 이름과 새로 생긴 이름의 수가 같으면 차례대로 짝짓고,
+// 다르면(이름 바꾸기와 추가·삭제를 함께 한 경우) 같은 자리에 새 이름이 온 것만 짝짓는다. 나머지는 지운 것으로 본다
+function renamedStages(before, after) {
+  const gone = before.filter(n => !after.includes(n)), added = after.filter(n => !before.includes(n));
+  const pairs = gone.length === added.length ? gone.map((n, i) => [n, added[i]])
+    : gone.map(n => [n, after[before.indexOf(n)]]).filter(([, to]) => added.includes(to));
+  return new Map(pairs);
+}
+
 function projectDialog(p) {
   const field = (label, name, type, value, extra = '') => `<label class="field">${label}<input type="${type}" name="${name}" value="${esc(value ?? '')}" ${extra}></label>`;
   const stageFields = stagesReady() ? `${field('발주처', 'client', 'text', p?.client, 'maxlength="100" placeholder="선택"')}
@@ -1051,21 +1121,45 @@ function projectDialog(p) {
     ${p && me.role === 'admin' ? '<p><button class="btn btn-danger" type="button" id="removeProject">과업 삭제</button></p>' : ''}`,
     async d => {
       const body = { ...d, ...(p && { archived: d.archived === 'true' }) };
+      let renamed = new Map();
       if (stagesReady()) {
         const names = [...new Set(d.stages.split('\n').map(n => n.trim()).filter(Boolean))];
         if (names.length > 20 || names.some(n => n.length > 40)) throw new Error('단계는 20개까지, 이름은 40자까지예요.');
         if (d.starts_on && d.ends_on && d.ends_on < d.starts_on) throw new Error('마감일이 시작일보다 빨라요.');
+        if (p) renamed = renamedStages(stagesOf(p), names);
         Object.assign(body, { stages: names, starts_on: d.starts_on || null, ends_on: d.ends_on || null, owner: d.owner || null });
         if (p) {
           // 순서를 바꾸거나 끼워 넣어도 지금 단계를 그대로 가리키게 한다
-          const at = names.indexOf(stagesOf(p)[stageNow(p)]);
+          const current = stagesOf(p)[stageNow(p)], at = names.indexOf(renamed.get(current) ?? current);
           body.stage = stageNow(p) >= stagesOf(p).length && stagesOf(p).length ? names.length : at >= 0 ? at : Math.min(stageNow(p), names.length);
         }
       }
       await write(p ? 'PATCH' : 'POST', 'projects', body, p?.id);
+      // 할 일은 단계를 이름으로 기억하므로, 이름을 바꾼 단계의 할 일도 새 이름으로 옮긴다
+      for (const t of tasks.filter(t => t.project_id === p?.id && renamed.has(t.stage))) await write('PATCH', 'tasks', { stage: renamed.get(t.stage) }, t.id);
     });
   const remove = $('#removeProject');
   if (remove) remove.onclick = () => { dialog.close(); removeProjectDialog(p); };
+}
+
+// 반복되는 과업: 단계와 할 일을 그대로 새 과업에 옮겨 담는다. 마감일은 시작일이 달라진 만큼 함께 옮긴다
+function copyDialog(p) {
+  const own = tasks.filter(t => t.project_id === p.id).sort((a, b) => a.id - b.id);
+  const base = p.starts_on || own.map(t => t.due).sort()[0] || today();
+  const moved = (day, start) => ymd(new Date(Date.parse(start) + Date.parse(day) - Date.parse(base)));
+  openDialog('과업 복사', '만들기', `<div class="group">${required('새 과업 이름', 'name', `${p.name} (복사)`.slice(0, 100), 100)}
+    <label class="field">시작일<input type="date" name="starts_on" value="${today()}" required></label></div>
+    <p class="sub">단계와 할 일 ${own.length}건을 예정 상태로 복사해요. 마감일은 새 시작일에 맞춰 옮기고, 자료와 진행 기록은 복사하지 않아요.</p>`,
+    async d => {
+      const body = { name: d.name.trim(), description: p.description };
+      if (p.description === undefined) delete body.description;
+      if (stagesReady()) Object.assign(body, { stages: stagesOf(p), client: p.client, owner: p.owner, starts_on: d.starts_on, ends_on: p.ends_on ? moved(p.ends_on, d.starts_on) : null });
+      const made = await write('POST', 'projects', body);
+      for (const t of own) await write('POST', 'tasks', { project_id: made.id, title: t.title, status: 'wait', due: moved(t.due, d.starts_on),
+        assignee: people.some(x => x.id === t.assignee && x.active) ? t.assignee : me.id, ...(stagesReady() && { stage: t.stage }) });
+      location.hash = `projects/${made.id}`;
+      return '복사했어요.';
+    });
 }
 
 // 지우기 전에 함께 사라지는 것을 보여 준다. 할 일·자료·기록까지 서버가 한 번에 지운다(13_과업삭제.sql)
@@ -1132,7 +1226,7 @@ function projectDetail(p) {
   const staged = stagesOf(p).length;
   const about = [p.client && `발주처 ${p.client}`, (p.starts_on || p.ends_on) && `기간 ${p.starts_on ? md(p.starts_on) : ''} ~ ${p.ends_on ? md(p.ends_on) : ''}`, p.owner && `책임자 ${nameOf(p.owner)}`, dueText(p)].filter(Boolean).join(' · ');
   return `<p><a href="#projects">과업 목록으로</a></p>
-    ${head(esc(p.name), `${p.archived ? '보관 · ' : ''}완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, manager() ? `<button class="btn" data-act="editProject" data-id="${p.id}">과업 수정</button>` : '')}
+    ${head(esc(p.name), `${p.archived ? '보관 · ' : ''}완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, manager() ? `<div><button class="btn" data-act="copyProject" data-id="${p.id}">복사</button> <button class="btn" data-act="editProject" data-id="${p.id}">과업 수정</button></div>` : '')}
     ${about ? `<p class="sub">${esc(about)}</p>` : ''}
     ${p.description ? `<p class="sunken pre">${esc(p.description)}</p>` : ''}
     ${staged ? stageCards(p, own) : ''}
@@ -1171,13 +1265,14 @@ function removeCommentDialog(c) {
 Object.assign(actions, {
   addProject: () => projectDialog(),
   projectTab: el => { projectTab = el.dataset.v; render(); },
+  copyProject: el => copyDialog(projects.find(x => x.id === +el.dataset.id)),
   editProject: el => projectDialog(projects.find(x => x.id === +el.dataset.id)),
   moveStage(el) {
     const p = projects.find(x => x.id === +el.dataset.id), step = +el.dataset.v, now = stageNow(p), names = stagesOf(p);
     const left = step > 0 ? tasksIn(p, names[now]).filter(t => t.status !== 'done').length : 0;
     const to = names[now + step] ? `'${names[now + step]}' 단계` : '완료';
     openDialog('단계를 옮길까요?', '옮기기', `<p>${esc(to)}(으)로 옮겨요.</p>${left ? `<p class="sub">지금 단계에 끝내지 않은 할 일이 ${left}건 있어요.</p>` : ''}`,
-      () => write('PATCH', 'projects', { stage: now + step }, p.id));
+      () => manager() ? write('PATCH', 'projects', { stage: now + step }, p.id) : rpc('move_stage', { p_id: p.id, p_step: step }));
   },
   talk: el => talkDialog(tasks.find(t => t.id === +el.dataset.id)),
   async addComment(el) {
@@ -1269,8 +1364,8 @@ function teamStatus() {
   const byDay = teamKind === 'day';
   const key = byDay ? ymd(teamDate) : monday(teamDate);
   const found = p => byDay ? dailyOf(p.id, key) : approvals.find(a => a.requester === p.id && a.week === key);
-  // 관리자는 낸 경우에만 목록에 넣는다
-  const members = people.filter(p => p.active && (p.role !== 'admin' || found(p)));
+  // 관리자와 대표는 낸 경우에만 목록에 넣는다
+  const members = people.filter(p => p.active && ((p.role !== 'admin' && p.job_title !== '대표') || found(p)));
   const missing = members.filter(p => !found(p));
   const rows = [...missing, ...members.filter(found)].map(p => {
     const r = found(p);
