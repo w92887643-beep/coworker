@@ -361,7 +361,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .app { display: block; }
   .side { padding: 0; border: 0; background: transparent; }
   .brand, .userbar { display: none; }
-  #nav { position: fixed; inset: auto 0 0 0; z-index: 2; flex-direction: row; padding: 6px 0 max(8px, env(safe-area-inset-bottom)); background: var(--toolbar); backdrop-filter: saturate(180%) blur(20px); border-top: 0.5px solid var(--line); }
+  #nav { position: fixed; inset: auto 0 0 0; z-index: 2; flex-direction: row; padding: 6px 0 max(26px, env(safe-area-inset-bottom)); background: var(--toolbar); backdrop-filter: saturate(180%) blur(20px); border-top: 0.5px solid var(--line); }
   #nav a { position: relative; flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; min-height: 48px; padding: 0; font-size: 0.625rem; font-weight: 500; color: var(--text-muted); }
   #nav a:hover, #nav a[aria-current="page"] { background: transparent; }
   #nav a[aria-current="page"], #nav a[data-inside] { color: var(--accent); }
@@ -369,7 +369,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   #nav .tile { width: 26px; height: 26px; background: none; color: inherit; }
   #nav .icon { width: 26px; height: 26px; stroke-width: 1.8; }
   #nav .count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; margin: 0; border-radius: var(--radius-full); background: var(--danger); color: var(--surface); text-align: center; }
-  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom)); }
+  main { padding: max(12px, env(safe-area-inset-top)) 16px calc(102px + env(safe-area-inset-bottom)); }
   .head { align-items: flex-end; margin-bottom: 12px; }
   .head > div:first-child { flex: 1; }
   .head > :last-child:not(:first-child) { margin-left: auto; }
@@ -407,7 +407,7 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .day .whos { justify-content: center; gap: 2px; }
   .day .who { width: 18px; height: 18px; font-size: 0.625rem; }
   .day .dots { display: block; color: var(--info); }
-  #toast { left: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); text-align: center; }
+  #toast { left: 16px; bottom: calc(90px + env(safe-area-inset-bottom)); text-align: center; }
 
   /* 추천 모양: Framework7 iOS(MIT) 참고 */
   h1 { font-size: 2.125rem; font-weight: 700; }
@@ -424,6 +424,9 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .badge { font-size: 0.75rem; padding: 3px 10px; }
   .search-all > label { font-size: 0; margin-top: 0; }
   .search-all input, #search, #linkSearch { border-radius: 999px; padding: 0 16px; min-height: 40px; }
+  /* 휴대폰에서는 전체 검색을 감추고, 홈 인사말은 한 줄로 */
+  .search-all, .search-all:has(section) { display: none; }
+  .greet { display: block; font-size: 1.375rem; white-space: nowrap; }
   .toolbar { border-radius: 999px; padding: 3px; }
   .toolbar .btn, .toolbar .btn[aria-pressed="true"] { border-radius: 999px; }
   .titlebar h2 { color: var(--text); }

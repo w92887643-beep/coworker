@@ -361,7 +361,7 @@ const views = {
     const now = mine.filter(t => t.due <= today());
     const limit = new Date(); limit.setDate(limit.getDate() + 7);
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
-    return head(`${esc(me.name)}님, 안녕하세요`, `${md(today())}`, addButton) + searchBox() +
+    return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, `${md(today())}`, addButton) + searchBox() +
       `<div class="grid">
         ${todayCard()}
         <section class="card"><h2>오늘 할 일 ${now.length}</h2>${list(now.map(taskRow), '오늘까지인 일이 없어요.')}</section>
