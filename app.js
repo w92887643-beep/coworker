@@ -377,7 +377,7 @@ const views = {
     const now = mine.filter(t => t.due <= today());
     const limit = new Date(); limit.setDate(limit.getDate() + 7);
     const soon = (manager() ? open : mine).filter(t => t.due > today() && t.due <= ymd(limit));
-    return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, '', `<div class="head-side"><strong class="head-date">${md(today())}</strong>${addButton}</div>`) + searchBox() +
+    return head(`<span class="greet">${esc(me.name)}님, 안녕하세요</span>`, '', `<strong class="head-date">${md(today())}</strong>`) + searchBox() +
       `<div class="grid">
         ${todayCard()}
         <section class="card" data-go="projects">${goTitle('projects', `오늘 할 일 ${now.length}`)}${newest(now, taskRow, '오늘까지인 일이 없어요.')}</section>
@@ -1047,7 +1047,8 @@ function projectDialog(p) {
     <label class="field">단계<textarea name="stages" rows="6" maxlength="600" placeholder="한 줄에 하나씩">${esc((p ? stagesOf(p) : DEFAULT_STAGES).join('\n'))}</textarea></label>` : '';
   openDialog(p ? '과업 수정' : '과업 등록', p ? '저장' : '등록', `<div class="group">${required('과업 이름', 'name', p?.name ?? '', 100)}${stageFields}${descriptionField(p?.description ?? '')}
     ${p ? `<label class="field">상태<select name="archived">${option('false', '진행', String(p.archived))}${option('true', '보관', String(p.archived))}</select></label>` : ''}</div>
-    ${stagesReady() ? '<p class="sub">단계는 한 줄에 하나씩 적어요. 순서대로 진행해요.</p>' : ''}`,
+    ${stagesReady() ? '<p class="sub">단계는 한 줄에 하나씩 적어요. 순서대로 진행해요.</p>' : ''}
+    ${p && me.role === 'admin' ? '<p><button class="btn btn-danger" type="button" id="removeProject">과업 삭제</button></p>' : ''}`,
     async d => {
       const body = { ...d, ...(p && { archived: d.archived === 'true' }) };
       if (stagesReady()) {
@@ -1062,6 +1063,23 @@ function projectDialog(p) {
         }
       }
       await write(p ? 'PATCH' : 'POST', 'projects', body, p?.id);
+    });
+  const remove = $('#removeProject');
+  if (remove) remove.onclick = () => { dialog.close(); removeProjectDialog(p); };
+}
+
+// 지우기 전에 함께 사라지는 것을 보여 준다. 할 일·자료·기록까지 서버가 한 번에 지운다(13_과업삭제.sql)
+function removeProjectDialog(p) {
+  const count = items => (items ?? []).filter(x => x.project_id === p.id).length;
+  const files = (links ?? []).filter(l => l.project_id === p.id && l.path);
+  openDialog('과업을 삭제할까요?', '삭제하기', `<p>'${esc(p.name)}' 과업을 지워요.</p>
+    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 진행 기록 ${count(comments)}건이 함께 지워지고 되돌릴 수 없어요.</p>`,
+    async () => {
+      try { await rpc('delete_project', { p_id: p.id }); }
+      catch (e) { throw e.status === 404 ? new Error('supabase/13_과업삭제.sql 을 먼저 실행해 주세요.') : e; }
+      for (const l of files) await storage('DELETE', `files/${l.path}`).catch(() => {});
+      location.hash = 'projects';
+      return '삭제했어요.';
     });
 }
 

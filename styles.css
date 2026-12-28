@@ -121,8 +121,7 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .toolbar .btn { background: transparent; box-shadow: none; }
 .toolbar .btn[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow-control); }
 
-/* 홈: 날짜는 '할 일 추가' 위에 */
-.head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+/* 홈: 날짜는 오른쪽에 */
 .head-date { font-weight: 700; white-space: nowrap; }
 
 /* 홈: 누르면 넘어가는 상자 */
@@ -436,10 +435,10 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   /* 휴대폰에서는 전체 검색을 감추고, 홈 인사말은 한 줄로 */
   .search-all, .search-all:has(section) { display: none; }
   .greet { display: block; font-size: 1.375rem; white-space: nowrap; }
-  /* 제목 아래 설명은 감추고 제목과 버튼을 한 줄에. 홈에는 '할 일 추가' 없이 날짜만 */
+  /* 제목 아래 설명은 감추고 제목과 버튼을 한 줄에. */
   .head { align-items: center; }
   .head .btn { min-height: 36px; padding: 0 16px; border-radius: 999px; font-size: 0.9375rem; font-weight: 600; }
-  .head p:has(.desc), .head p:empty, .head-side .btn { display: none; }
+  .head p:has(.desc), .head p:empty { display: none; }
   .toolbar { border-radius: 999px; padding: 3px; }
   .toolbar .btn, .toolbar .btn[aria-pressed="true"] { border-radius: 999px; }
   .titlebar h2 { color: var(--text); }
