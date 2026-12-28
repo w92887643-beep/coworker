@@ -9,7 +9,7 @@
   --danger: #c4251c; --danger-soft: #fdeae8; --info: #0058b8; --info-soft: #e5f0fd;
   /* 일정 달력의 직원 원. 흰 글자가 읽히는 색 */
   --who-0: #2f5d8c; --who-1: #3d6b52; --who-2: #9a4b2f; --who-3: #564a9e; --who-4: #96476a; --who-5: #86601f; --who-6: #1f6f78; --who-7: #7a3b3b; --who-team: #5e5e5e; --on-who: #ffffff;
-  --tile-report: #34a853; --tile-approval: #af52de; --tile-home: #007aff; --tile-schedule: #ff453a; --tile-projects: #ff9500; --tile-admin: #5856d6;
+  --tile-report: #34a853; --tile-approval: #af52de; --tile-home: #007aff; --tile-notices: #00a3a3; --tile-schedule: #ff453a; --tile-projects: #ff9500; --tile-admin: #5856d6;
   --header: #1f2a44; --header-text: #ffffff; --header-muted: #aeb8cf; --header-hover: rgb(255 255 255 / 0.12); --th: #f1f3f7; --select: #e2edff;
   --light-close: #ff5f57; --overlay: rgb(0 0 0 / 0.28);
 
@@ -167,6 +167,10 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .rows li.event.on { background: transparent; }
 .pager-at { display: none; }
 .split .rows li.event.on:not(:only-child) { margin: 0 -16px; padding-left: 16px; padding-right: 16px; background: var(--fill); }
+.tile-notices { background: var(--tile-notices); }
+.notice-pick { min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.rows li.notice-row > .badge { align-self: flex-start; margin-top: 2px; min-width: 40px; text-align: center; }
+.rows li.notice-row .wide { flex-basis: 100%; }
 .card.backup { padding-bottom: 16px; gap: 8px; }
 .picker { display: flex; flex-direction: column; padding: 4px 8px 8px; border-top: 0.5px solid var(--line); }
 .picker button { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: left; }

@@ -330,7 +330,7 @@ async function refreshView() {
 // 남이 올린 지 하루(24시간)가 안 된 것이 새 소식이다. 결재는 대기 중인 것만 본다
 const others = (rows, who) => (rows ?? []).filter(r => r[who] !== me.id);
 const NEWS = {
-  home: () => others(notices, 'created_by').map(n => ['notices', n.id, n.created_at]),
+  notices: () => others(notices, 'created_by').map(n => ['notices', n.id, n.created_at]),
   schedule: () => others(events, 'created_by').map(e => ['events', e.id, e.created_at]),
   projects: () => [
     ...others(tasks, 'created_by').filter(t => t.assignee === me.id).map(t => ['tasks', t.id, t.created_at]),
@@ -398,7 +398,7 @@ const views = {
         <section class="card" data-go="projects">${goTitle('projects', `오늘 할 일 ${now.length}`)}${newest(now, taskRow, '오늘까지인 일이 없어요.')}</section>
         <section class="card" data-go="projects">${goTitle('projects', `7일 안 마감 ${soon.length}`)}${newest(soon, taskRow, '곧 마감인 일이 없어요.')}</section>
         ${approvals ? `<section class="card" data-go="approval">${goTitle('approval', `${approver() ? '결재할 것' : '결재 기다림'} ${waiting().length}`)}${newest(waiting(), a => `<li><div class="grow"><a href="#approval">${esc(a.title)}</a>${newTag('approvals', a.id)}<span class="sub">${a.kind} · ${esc(nameOf(a.requester))}</span></div></li>`, '기다리는 결재가 없어요.')}</section>` : ''}
-        ${notices ? `<section class="card" data-notices><div class="cal-head"><h2>공지</h2>${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${folded('notices', newestFirst(notices), noticeRow, '새 공지가 없어요.')}</section>` : ''}
+        ${notices ? `<section class="card" data-go="notices"><div class="cal-head">${goTitle('notices', '공지')}${manager() ? '<button class="btn btn-quiet" data-act="addNotice">공지 쓰기</button>' : ''}</div>${newest(notices, n => noticeRow(n), '새 공지가 없어요.')}</section>` : ''}
       </div>`;
   }
 };
@@ -544,13 +544,14 @@ async function shrink(file) {
 }
 
 // more 는 휴대폰에만 보이는 '더보기'. 휴대폰에서는 업무보고와 직원이 그 안에 있다
-const PAGES = { home: '홈', schedule: '일정', projects: '과업', report: '업무보고', approval: '결재', admin: '직원', more: '더보기' };
+const PAGES = { home: '홈', notices: '공지', schedule: '일정', projects: '과업', report: '업무보고', approval: '결재', admin: '직원', more: '더보기' };
 const NAV_GROUP = { home: '업무', approval: '관리' };
 // Lucide 아이콘의 경로
 const ICONS = {
   more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   report: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h8"/>',
   approval: '<path d="M21.8 10A10 10 0 1 1 17 3.3"/><path d="m9 11 3 3L22 4"/>',
+  notices: '<path d="m3 11 18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
   home: '<path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   schedule: '<path d="M8 2v4M16 2v4M3 10h18"/><rect width="18" height="18" x="3" y="4" rx="2"/>',
   projects: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -1505,7 +1506,7 @@ actions.attachment = async el => {
 // reads 가 null 이면 supabase/10_편의.sql 을 아직 적용하지 않은 것이다
 const readBy = (notice, user) => reads.some(r => r.notice_id === notice.id && r.user_id === user);
 
-function noticeRow(n) {
+function noticeRow(n, bare) {
   let state = '', buttons = '';
   if (reads) {
     state = readBy(n, me.id) || n.created_by === me.id ? '' : `<button class="btn btn-quiet" data-act="readNotice" data-id="${n.id}" aria-label="${esc(n.title)} 확인">확인</button>`;
@@ -1517,21 +1518,61 @@ function noticeRow(n) {
     }
   }
   if (manager()) buttons += `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>`;
-  return `<li><div class="grow">${esc(n.title)}${newTag('notices', n.id)}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}<span class="sub">${md(ymd(new Date(n.created_at)))}</span></div>${buttons}${state ? `<div class="wide">${state}</div>` : ''}</li>`;
+  // bare: 게시판처럼 제목이 바로 위에 있을 때는 되풀이하지 않는다
+  return `<li><div class="grow">${bare ? '' : `${esc(n.title)}${newTag('notices', n.id)}`}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}${bare ? (n.body ? '' : '<span class="sub">내용이 없어요.</span>') : `<span class="sub">${esc([n.created_by && nameOf(n.created_by), md(ymd(new Date(n.created_at)))].filter(Boolean).join(' · '))}</span>`}</div>${buttons}${state ? `<div class="wide">${state}</div>` : ''}</li>`;
 }
+
+// ----- 게시판 -----
+const NOTICE_KINDS = ['일반', '안전', '행사'];
+const KIND_BADGE = { 일반: 'b-doing', 안전: 'b-check', 행사: 'b-done' };
+// 15_공지게시판.sql 적용 전에는 분류·중요 칸이 없다. 공지가 하나도 없으면 알 수 없어 적용한 것으로 본다
+const boardReady = () => !notices?.length || notices[0].category !== undefined;
+let noticeKind = '', noticeOpen = null;
+
+const noticeBadge = n => n.pinned ? '<span class="badge b-fail">중요</span>' : n.category ? `<span class="badge ${KIND_BADGE[n.category]}">${n.category}</span>` : '';
+function readState(n) {
+  if (!reads) return '';
+  if (!manager()) return readBy(n, me.id) || n.created_by === me.id ? '' : '확인 전';
+  const target = people.filter(p => p.active && p.id !== n.created_by);
+  return target.length ? `읽음 ${target.filter(p => readBy(n, p.id)).length} / ${target.length}` : '';
+}
+
+views.notices = () => {
+  if (!notices) return head('공지', '', '') + '<p class="sunken">공지를 쓰려면 supabase/04_2단계.sql 을 먼저 실행해 주세요.</p>';
+  const ready = boardReady();
+  const shown = newestFirst(notices).filter(n => !noticeKind || n.category === noticeKind).sort((a, b) => !!b.pinned - !!a.pinned);
+  // PC 는 아래 칸에 본문을 보여 주므로 처음부터 하나를 골라 둔다
+  const open = shown.find(n => n.id === noticeOpen) ?? (isWide() && noticeOpen !== 0 ? shown[0] : null);
+  const tabs = ready ? `<div class="toolbar">${['', ...NOTICE_KINDS].map(k => `<button class="btn" data-act="noticeKind" data-v="${k}" aria-pressed="${noticeKind === k}">${k || '전체'}</button>`).join('')}</div>` : '';
+  const row = n => `<li class="notice-row ${n.pinned ? 'pinned' : ''}">${noticeBadge(n)}<button class="notice-pick grow" data-act="openNotice" data-id="${n.id}" aria-expanded="${open === n}">${esc(n.title)}${newTag('notices', n.id)}
+      <span class="sub">${esc([n.created_by && nameOf(n.created_by), md(ymd(new Date(n.created_at))), readState(n)].filter(Boolean).join(' · '))}</span></button>
+    ${open === n && !isWide() ? `<ul class="rows wide">${noticeRow(n, true)}</ul>` : ''}</li>`;
+  return head('공지', '<span class="desc">팀에 알리는 글을 모아 둡니다</span>', manager() ? '<button class="btn btn-primary" data-act="addNotice">공지 쓰기</button>' : '') + tabs +
+    (!ready && me.role === 'admin' ? '<p class="sunken">분류와 중요 표시를 쓰려면 supabase/15_공지게시판.sql 을 먼저 실행해 주세요.</p>' : '') +
+    `<section class="card field"><ul class="rows">${shown.length ? shown.map(row).join('') : '<li class="sub">공지가 없어요.</li>'}</ul></section>
+    ${open && isWide() ? `<section class="card field"><h2>${esc(open.title)}</h2>${list([noticeRow(open, true)], '')}</section>` : ''}`;
+};
 
 function noticeDialog(n) {
   openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? '', 100)}
+    ${boardReady() ? `<label class="field">분류<select name="category">${NOTICE_KINDS.map(k => option(k, k, n?.category ?? (noticeKind || '일반'))).join('')}</select></label>
+    <label class="field">중요<select name="pinned">${option('false', '보통', String(!!n?.pinned))}${option('true', '맨 위에 고정', String(!!n?.pinned))}</select></label>` : ''}
     <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택">${esc(n?.body ?? '')}</textarea></label></div>
     ${n && reads ? '<p class="sub">내용을 바꾸면 다시 확인을 받아요.</p>' : ''}`,
     async d => {
-      if (n) await write('PATCH', 'notices', d, n.id);
-      else notify('notice', (await write('POST', 'notices', d)).id);
+      const save = body => n ? write('PATCH', 'notices', body, n.id) : write('POST', 'notices', body);
+      const body = { ...d, ...(d.pinned && { pinned: d.pinned === 'true' }) };
+      // 15번 SQL 을 아직 실행하지 않은 서버면 제목과 내용만 저장한다
+      const row = await save(body).catch(e => { if (e.code !== 'PGRST204') throw e; return save({ title: d.title, body: d.body }); });
+      if (!n) notify('notice', row.id);
     });
 }
 
 Object.assign(actions, {
   addNotice: () => noticeDialog(),
+  noticeKind: el => { noticeKind = el.dataset.v; noticeOpen = null; render(); },
+  // 휴대폰에서는 다시 누르면 접는다
+  openNotice: el => { noticeOpen = !isWide() && noticeOpen === +el.dataset.id ? 0 : +el.dataset.id; render(); },
   editNotice: el => noticeDialog(notices.find(x => x.id === +el.dataset.id)),
   async readNotice(el) {
     el.disabled = true;
@@ -1557,7 +1598,7 @@ function searchResults() {
     ...projects.filter(p => has(p.name, p.description)).map(p => item('과업', p.name, short(p.description), `#projects/${p.id}`)),
     ...tasks.filter(t => has(t.title)).map(t => item('할 일', t.title, `${projectOf(t.project_id)} · ${md(t.due)} · ${nameOf(t.assignee)}`, `#projects/${t.project_id}`)),
     ...(links ?? []).filter(l => has(l.title, l.tags, l.file_name)).map(l => linkRow(l, true)),
-    ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body))),
+    ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body), '#notices')),
     ...(comments ?? []).filter(c => !c.auto && has(c.body)).map(c => item('댓글', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
     ...(approvals ?? []).filter(a => has(a.title, a.body, a.file_name)).map(a => item(a.week ? '주간 보고' : '결재', a.title, `${nameOf(a.requester)} · ${short(a.body)}`, '#approval')),
     ...(daily ?? []).filter(r => has(r.body)).map(r => item('일일 보고', `${md(r.day)} ${nameOf(r.author)}`, short(r.body), '#report')),
