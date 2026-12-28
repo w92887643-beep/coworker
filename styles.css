@@ -366,7 +366,9 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .rows li.pj-head { display: none; }
   .pj-name { grid-area: name; } .pj-state { grid-area: state; } .pj-owner { grid-area: owner; } .pj-row .pj-due { grid-area: due; }
   h2 { font-size: 1.25rem; }
-  .app { display: block; }
+  /* 내용이 짧으면 밀리지 않고(100vh 는 아이폰에서 보이는 화면보다 크다), 끝에서 화면 전체가 튕기지 않게 */
+  html, body { overscroll-behavior-y: none; }
+  .app { display: block; min-height: 0; }
   .side { padding: 0; border: 0; background: transparent; }
   .brand, .userbar { display: none; }
   #nav { position: fixed; inset: auto 0 0 0; z-index: 2; flex-direction: row; padding: 6px 0 max(26px, env(safe-area-inset-bottom)); background: var(--toolbar); backdrop-filter: saturate(180%) blur(20px); border-top: 0.5px solid var(--line); }
