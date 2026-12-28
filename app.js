@@ -528,10 +528,14 @@ function page() {
   return p in PAGES ? p : 'home';
 }
 
+// 이름 옆에는 직급을 보여 주고, 관리자 권한은 방패 원으로 따로 표시한다
+const SHIELD = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.5 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>';
+const whoLabel = () => `<span class="who-name">${esc(me.name)}</span>${me.job_title ? `<span class="rank">${esc(me.job_title)}</span>` : ''}${me.role === 'admin' ? `<span class="admin-mark" role="img" aria-label="관리자" title="관리자">${SHIELD}</span>` : ''}`;
+
 function render() {
   const p = page();
   const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.id));
-  $('#who').textContent = `${me.name} · ${ROLES[me.role]}`;
+  $('#who').innerHTML = whoLabel();
   $('#nav').innerHTML = Object.entries(PAGES)
     .map(([k, label]) => `${NAV_GROUP[k] ? `<span class="nav-group">${NAV_GROUP[k]}</span>` : ''}<a class="nav-${k}" href="#${k}" ${k === p ? 'aria-current="page"' : ''} ${k === 'more' && ['report', 'admin'].includes(p) ? 'data-inside' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${countTag(newsOf(k === 'more' ? 'report' : k).length)}</a>`).join('');
   main.innerHTML = loadError
@@ -1415,7 +1419,7 @@ views.home = () => {
 views.more = () => {
   const link = (href, label, value = '') => `<li><a class="more-row" href="#${href}"><span class="grow">${label}</span><span class="sub">${value}</span></a></li>`;
   const press = (id, label) => $(`#${id}`).hidden ? '' : `<li><button class="more-row" data-act="press" data-v="${id}">${label}</button></li>`;
-  return `<div class="reading">${head('더보기', `${esc(me.name)} · ${ROLES[me.role]}`)}
+  return `<div class="reading">${head('더보기', whoLabel())}
     <section class="card"><ul class="rows">${link('report', `업무보고${newsOf('report').length ? NEW_TAG : ''}`)}${link('admin', '직원', `${people.filter(p => p.active).length}명`)}</ul></section>
     <section class="card field"><ul class="rows">${press('push', '알림')}${press('change-pw', '비밀번호 변경')}${press('logout', '로그아웃')}</ul></section></div>`;
 };
