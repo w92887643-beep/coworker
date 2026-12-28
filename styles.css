@@ -121,6 +121,22 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .toolbar .btn { background: transparent; box-shadow: none; }
 .toolbar .btn[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow-control); }
 
+/* 과업 목록 */
+.rows li.pj-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 2fr) 72px 84px; gap: 4px 16px; align-items: center; }
+.rows li.pj-head { min-height: 0; font-size: var(--text-xs); color: var(--text-muted); }
+.pj-head span:last-child { text-align: center; }
+.pj-name a { font-weight: 600; }
+.pj-seg { display: flex; gap: 3px; margin-bottom: 4px; }
+.pj-seg i { flex: 1; height: 7px; border-radius: 2px; background: var(--fill-strong); }
+.pj-seg i.done { background: var(--accent); }
+.pj-seg i.now { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.pj-seg i.late { background: var(--warning); }
+.pj-owner { font-size: var(--text-sm); }
+.pj-due { padding: 2px 6px; border-radius: var(--radius-md); text-align: center; font-size: var(--text-sm); color: var(--text-muted); white-space: nowrap; }
+.pj-due.on { background: var(--fill); color: inherit; font-weight: 600; }
+.pj-due.late { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+.pj-fold summary { padding: 10px 0; border-top: 0.5px solid var(--line); cursor: pointer; font-size: var(--text-sm); color: var(--text-muted); }
+
 /* 달력 */
 .cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .cal-head h2 { margin-right: auto; }
@@ -338,6 +354,9 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   :root { --radius-sm: 12px; --radius-md: 16px; --radius-lg: 16px; --shadow-card: none; --tint: rgb(0 122 255 / 0.13); }
   body { font-size: 1.0625rem; line-height: 1.35; }
   h1 { font-size: 2.125rem; letter-spacing: -0.02em; }
+  .rows li.pj-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "state state" "owner due"; padding: 10px 0; }
+  .rows li.pj-head { display: none; }
+  .pj-name { grid-area: name; } .pj-state { grid-area: state; } .pj-owner { grid-area: owner; } .pj-row .pj-due { grid-area: due; }
   h2 { font-size: 1.25rem; }
   .app { display: block; }
   .side { padding: 0; border: 0; background: transparent; }
