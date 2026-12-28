@@ -7,6 +7,8 @@
   --accent: #0066d6; --link: #0066d6; --accent-hover: #0059bd; --on-accent: #ffffff;
   --success: #1a6e33; --success-soft: #e2f5e7; --warning: #855400; --warning-soft: #fdf0d2;
   --danger: #c4251c; --danger-soft: #fdeae8; --info: #0058b8; --info-soft: #e5f0fd;
+  /* 일정 달력의 직원 원. 흰 글자가 읽히는 색 */
+  --who-0: #2f5d8c; --who-1: #3d6b52; --who-2: #9a4b2f; --who-3: #564a9e; --who-4: #96476a; --who-5: #86601f; --who-6: #1f6f78; --who-7: #7a3b3b; --who-team: #5e5e5e; --on-who: #ffffff;
   --tile-report: #34a853; --tile-approval: #af52de; --tile-home: #007aff; --tile-schedule: #ff453a; --tile-projects: #ff9500; --tile-admin: #5856d6;
   --header: #1f2a44; --header-text: #ffffff; --header-muted: #aeb8cf; --header-hover: rgb(255 255 255 / 0.12); --th: #f1f3f7; --select: #e2edff;
   --light-close: #ff5f57; --overlay: rgb(0 0 0 / 0.28);
@@ -131,6 +133,11 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .day.today .num { background: var(--danger); color: var(--surface); border-radius: var(--radius-full); font-weight: 700; }
 .day .ev { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 5px; border-radius: 4px; background: var(--info-soft); color: var(--info); }
 .day .dots { display: none; }
+.whos { display: flex; flex-wrap: wrap; gap: 3px; }
+.who { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--radius-full); background: var(--who-team); color: var(--on-who); font-size: var(--text-sm); font-weight: 500; }
+.who-0 { background: var(--who-0); } .who-1 { background: var(--who-1); } .who-2 { background: var(--who-2); } .who-3 { background: var(--who-3); }
+.who-4 { background: var(--who-4); } .who-5 { background: var(--who-5); } .who-6 { background: var(--who-6); } .who-7 { background: var(--who-7); }
+.rows li.on { background: var(--fill); }
 
 /* 일정 종류: 회의, 외근, 휴가, 기타 */
 .day .ev-1 { background: var(--warning-soft); color: var(--warning); }
@@ -375,6 +382,8 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .day { min-height: 54px; align-items: center; }
   .day .num { align-self: center; }
   .day .ev { display: none; }
+  .day .whos { justify-content: center; gap: 2px; }
+  .day .who { width: 18px; height: 18px; font-size: 0.625rem; }
   .day .dots { display: block; color: var(--info); }
   #toast { left: 16px; bottom: calc(100px + env(safe-area-inset-bottom)); text-align: center; }
 

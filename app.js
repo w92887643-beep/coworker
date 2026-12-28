@@ -793,7 +793,7 @@ Object.assign(actions, {
 });
 
 Object.assign(actions, {
-  pick: el => { picked = el.dataset.date; render(); },
+  pick: el => { picked = el.dataset.date; pickedEvent = +el.dataset.ev || 0; render(); },
   month(el) {
     month = new Date(month.getFullYear(), month.getMonth() + +el.dataset.v, 1);
     picked = ymd(month).slice(0, 7) === today().slice(0, 7) ? today() : ymd(month);
@@ -839,10 +839,19 @@ const eventTime = e => !e.start_time ? '' : e.end_time ? `${e.start_time.slice(0
 // 승인된 휴가는 고치지 않고, 취소(삭제)만 팀장·관리자가 한다
 const canEditEvent = e => !e.approval_id && (manager() || e.created_by === me.id);
 
+// 참석자마다 성이 든 색 원 하나. 색은 먼저 등록한 직원부터 차례로 정해 바뀌지 않는다. 참석자가 없으면 '팀'
+let pickedEvent = 0;
+const whoColor = id => [...people].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id.localeCompare(b.id)).findIndex(p => p.id === id) % 8;
+function whoDots(e, attrs = '') {
+  const ids = e.attendees.filter(id => people.some(p => p.id === id));
+  const dot = (cls, letter, name) => `<span class="who ${cls}" title="${esc(`${name} · ${e.title}`)}" ${attrs}>${esc(letter)}</span>`;
+  return ids.length ? ids.map(id => dot(`who-${whoColor(id)}`, nameOf(id).slice(0, 1), nameOf(id))).join('') : dot('who-team', '팀', '팀 전체');
+}
+
 function eventRow(e) {
   const action = canEditEvent(e) ? `<button class="btn btn-quiet" data-act="editEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 수정">수정</button>`
     : e.approval_id && manager() ? `<button class="btn btn-quiet" data-act="removeEvent" data-id="${e.id}" aria-label="${esc(eventTitle(e))} 삭제">삭제</button>` : '';
-  return `<li><div class="grow">${esc(eventTitle(e))}${newTag('events', e.id)}<span class="sub">${esc([period(e.start_date, e.end_date), eventTime(e), e.kind === '휴가' ? '' : whoOf(e) || '팀 전체'].filter(Boolean).join(' · '))}</span></div>
+  return `<li class="${e.id === pickedEvent ? 'on' : ''}"><span class="whos">${whoDots(e)}</span><div class="grow">${esc(eventTitle(e))}${newTag('events', e.id)}<span class="sub">${esc([period(e.start_date, e.end_date), eventTime(e), e.kind === '휴가' ? '' : whoOf(e) || '팀 전체'].filter(Boolean).join(' · '))}</span></div>
     <span class="badge ${EVENT_BADGE[e.kind]}">${e.kind}</span>${action}</li>`;
 }
 
@@ -860,13 +869,12 @@ views.schedule = () => {
   for (let i = 0; i < weeks * 7; i++) {
     const date = new Date(y, m, i - first + 1), key = ymd(date);
     if (date.getMonth() !== m) { cells += '<div></div>'; continue; }
-    const items = [
-      ...eventsOn(key).filter(visible).map(e => ({ text: eventTitle(e), style: `ev-${EVENT_KINDS.indexOf(e.kind)}` })),
-      ...shown.filter(t => t.due === key).map(t => ({ text: t.title, style: '' })),
-    ];
-    cells += `<button class="day ${key === today() ? 'today' : ''}" data-act="pick" data-date="${key}" aria-pressed="${key === picked}" aria-label="${md(key)}, ${items.length}건">
-      <span class="num">${date.getDate()}</span>${items.slice(0, 2).map(x => `<span class="ev ${x.style}">${esc(x.text)}</span>`).join('')}
-      ${items.length > 2 ? `<span class="ev">외 ${items.length - 2}건</span>` : ''}${items.length ? `<span class="dots">${items.length}건</span>` : ''}</button>`;
+    const own = eventsOn(key).filter(visible);
+    const dots = own.map(e => whoDots(e, `data-act="pick" data-date="${key}" data-ev="${e.id}"`)).join('');
+    const due = shown.filter(t => t.due === key);
+    cells += `<button class="day ${key === today() ? 'today' : ''}" data-act="pick" data-date="${key}" aria-pressed="${key === picked}" aria-label="${md(key)}, ${own.length + due.length}건">
+      <span class="num">${date.getDate()}</span>${dots ? `<span class="whos">${dots}</span>` : ''}${due.slice(0, 2).map(t => `<span class="ev">${esc(t.title)}</span>`).join('')}
+      ${due.length > 2 ? `<span class="ev">외 ${due.length - 2}건</span>` : ''}${due.length ? `<span class="dots">${due.length}건</span>` : ''}</button>`;
   }
   const actionsBar = events
     ? `<div><button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
