@@ -171,6 +171,11 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .notice-pick { min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .rows li.notice-row > .badge { align-self: flex-start; margin-top: 2px; min-width: 40px; text-align: center; }
 .rows li.notice-row .wide { flex-basis: 100%; }
+.staff-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 8px 0; }
+.staff-pills span { padding: 4px 14px; border-radius: var(--radius-full); font-size: var(--text-sm, 0.875rem); font-weight: 700; }
+.pill-dept { color: var(--info); background: var(--info-soft); }
+.pill-rank { color: var(--on-accent); background: var(--accent); }
+.staff-name .staff-pills { justify-content: flex-start; margin: 6px 0 0; }
 .card.backup { padding-bottom: 16px; gap: 8px; }
 .picker { display: flex; flex-direction: column; padding: 4px 8px 8px; border-top: 0.5px solid var(--line); }
 .picker button { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: left; }
@@ -291,6 +296,15 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .reading { max-width: none; margin: 0; }
   .reading > :not(.head) { max-width: 960px; }
   .reading > .toolbar { width: max-content; display: flex; }
+  .staff { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; max-width: 1100px; }
+  .staff-list, .staff-detail { display: grid; gap: 12px; min-width: 0; }
+  .staff-pick { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; margin: 0 -8px; padding: 4px 8px; border-radius: var(--radius-sm); color: var(--text); text-decoration: none; }
+  .staff-pick:hover, .staff-pick[aria-current] { background: var(--fill); }
+  .staff-name { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+  .staff-name h2 { margin: 0; }
+  .staff-detail .profile { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; text-align: left; }
+  .staff-detail .profile .info { flex-basis: 100%; }
+  .staff-detail .avatar.big { width: 64px; height: 64px; margin: 0; font-size: 1.4rem; }
   .head { margin: 0 -12px 12px; padding: 8px 12px; min-height: 45px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .head > div:first-child { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
   .head p { margin: 0; font-size: var(--text-xs); }

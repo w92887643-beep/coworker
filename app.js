@@ -417,17 +417,21 @@ Object.assign(views, {
 
   admin() {
     const person = people.find(p => p.id === location.hash.split('/')[1]);
-    if (person && (person.active || me.role === 'admin')) return personView(person);
+    const wide = isWide(), allowed = person && (person.active || me.role === 'admin');
+    if (allowed && !wide) return personView(person);
     const shown = people.filter(p => p.active || me.role === 'admin');
+    // PC 는 오른쪽에 상세를 함께 보여 준다. 고른 사람이 없으면 목록의 첫 사람
+    const picked = !wide ? null : allowed ? person : shown.find(matches) ?? shown[0];
+    const who = p => `${avatar(p)}<div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title, p.phone].filter(Boolean).join(' · ') || ROLES[p.role])}</span></div>
+        ${p.active ? '' : `<span class="badge b-check">${p.left_on ? '퇴사' : '꺼짐'}</span>`}`;
     return head('직원', me.role === 'admin' ? '<span class="desc">직원 정보를 관리합니다</span>' : '<span class="desc">함께 일하는 사람들입니다</span>',
       me.role === 'admin' ? '<button class="btn btn-primary" data-act="addPerson">직원 추가</button>' : '') +
-      `<div class="reading">${sqlNotice()}<label class="field">검색<input type="search" id="search" value="${esc(search)}" placeholder="이름, 부서, 직급"></label>
+      `<div class="${wide ? 'staff' : 'reading'}">${wide ? '<div class="staff-list">' : ''}${sqlNotice()}<label class="field">검색<input type="search" id="search" value="${esc(search)}" placeholder="이름, 부서, 직급"></label>
       <section class="card field"><ul class="rows">${shown.map(p => `<li data-find="${esc([p.name, p.department, p.job_title].join(' ').toLowerCase())}" ${matches(p) ? '' : 'hidden'}>
-        ${avatar(p)}<div class="grow">${esc(p.name)}<span class="sub">${esc([p.department, p.job_title, p.phone].filter(Boolean).join(' · ') || ROLES[p.role])}</span></div>
-        ${p.active ? '' : `<span class="badge b-check">${p.left_on ? '퇴사' : '꺼짐'}</span>`}<a class="btn" href="#admin/${p.id}">보기</a></li>`).join('')}</ul>
+        ${wide ? `<a class="staff-pick" href="#admin/${p.id}" ${p === picked ? 'aria-current="true"' : ''}>${who(p)}</a>` : `${who(p)}<a class="btn" href="#admin/${p.id}">보기</a>`}</li>`).join('')}</ul>
         <p class="sub" id="none" ${shown.some(matches) ? 'hidden' : ''}>찾는 직원이 없어요.</p></section>
         ${me.role === 'admin' ? `<section class="card field backup"><h2>백업</h2><p class="sub">${backupStatus()}</p><button class="btn" data-act="backup">백업 내려받기</button></section>` : ''}
-      </div>`;
+      ${wide ? `</div>${picked ? personView(picked, true) : ''}` : ''}</div>`;
   }
 });
 
@@ -445,7 +449,7 @@ const approvalState = a => a.status !== 'wait' ? APPROVAL[a.status][0] : noAppro
 const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${approvalState(a)}</span>`;
 // 결재라인은 권한이 아니라 직급으로 정한다(실제 제한은 DB 함수가 한다)
 // 사원·대리·과장 → 팀장, 팀장 → 대표, 대표 → 바로 승인
-const RANKS = ['대표', '팀장', '과장', '대리', '사원'];
+const RANKS = ['대표', '팀장', '차장', '과장', '대리', '사원'];
 const approver = () => me.job_title === '팀장' || me.job_title === '대표';
 const approverRank = id => ['팀장', '대표'].includes(people.find(p => p.id === id)?.job_title) ? '대표' : '팀장';
 const canApprove = (p, a) => p.job_title === approverRank(a.requester) && (p.id !== a.requester || p.job_title === '대표');
@@ -519,15 +523,18 @@ const avatar = (p, big = '') => p.photo?.startsWith('data:image/jpeg;base64,')
   ? `<img class="avatar ${big}" src="${esc(p.photo)}" alt="">`
   : `<span class="avatar ${big}" aria-hidden="true">${esc(p.name.slice(0, 1))}</span>`;
 
-function personView(p) {
+// panel: PC 에서 목록 오른쪽에 붙는 상세. 아니면 따로 여는 화면(휴대폰)
+function personView(p, panel) {
   const secret = secrets.find(x => x.id === p.id);
-  const rows = [['부서', p.department], ['직급', p.job_title], ['연락처', p.phone], ['권한', ROLES[p.role]]];
+  const rows = [['연락처', p.phone], ['권한', ROLES[p.role]]];
   if (me.role === 'admin') rows.push(['계정', p.left_on ? `퇴사 (${p.left_on})` : p.active ? '사용 중' : '꺼짐'], ['입사일', secret?.hired_on], ['관리 메모', secret?.memo]);
-  const open = tasks.filter(t => t.assignee === p.id && t.status !== 'done');
-  return `<div class="reading"><p><a href="#admin">직원 목록으로</a></p>${sqlNotice()}
-    ${head(esc(p.name), esc([p.department, p.job_title].filter(Boolean).join(' · ')), me.role === 'admin' ? `<button class="btn btn-primary" data-act="editPerson" data-id="${p.id}">수정</button>` : '')}
-    <section class="card profile">${avatar(p, 'big')}<dl class="info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v || '—')}</dd>`).join('')}</dl></section>
-    <section class="card field"><h2>맡은 일 ${open.length}</h2>${list(open.map(taskRow), '남은 일이 없어요.')}</section>
+  // 부서와 직급은 이름 아래 색 알약으로 강조한다
+  const pills = p.department || p.job_title ? `<div class="staff-pills">${p.department ? `<span class="pill-dept">${esc(p.department)}</span>` : ''}${p.job_title ? `<span class="pill-rank">${esc(p.job_title)}</span>` : ''}</div>` : '';
+  const edit = me.role === 'admin' || p.id === me.id ? `<button class="btn ${panel ? '' : 'btn-primary'}" data-act="editPerson" data-id="${p.id}">${me.role === 'admin' ? '수정' : '내 정보 수정'}</button>` : '';
+  const top = panel ? `<div class="staff-detail">` : `<div class="reading"><p><a href="#admin">직원 목록으로</a></p>${sqlNotice()}
+    ${head(esc(p.name), '', edit)}`;
+  return `${top}
+    <section class="card profile">${avatar(p, 'big')}${panel ? `<div class="staff-name"><div class="grow"><h2>${esc(p.name)}</h2>${pills}</div>${edit}</div>` : pills}<dl class="info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v || '—')}</dd>`).join('')}</dl></section>
     ${me.role === 'admin' && p.id !== me.id ? `<div class="toolbar field-row"><button class="btn" data-act="resetPassword" data-id="${p.id}">비밀번호 재설정</button>
       ${ready6() ? p.left_on ? `<button class="btn" data-act="restorePerson" data-id="${p.id}">복직</button>` : `<button class="btn" data-act="retirePerson" data-id="${p.id}">퇴사 처리</button>` : ''}
       <button class="btn btn-danger" data-act="removePerson" data-id="${p.id}">직원 삭제</button></div>` : ''}</div>`;
@@ -818,20 +825,30 @@ Object.assign(actions, {
   editPerson(el) {
     const p = people.find(x => x.id === el.dataset.id);
     const secret = secrets.find(x => x.id === p.id), self = p.id === me.id;
+    // 관리자가 아닌 직원은 자기 것만, 직급·권한을 뺀 칸만 고친다(16_내프로필.sql)
+    const mine = me.role !== 'admin';
+    if (mine && !self) return;
     let photo = p.photo ?? null;
     const text = (label, name, value, max, type = 'text') => `<label class="field">${label}<input type="${type}" name="${name}" value="${esc(value ?? '')}" maxlength="${max}" placeholder="입력"></label>`;
     const group = (title, rows) => rows ? `<h3 class="group-title">${title}</h3><div class="group">${rows}</div>` : '';
-    openDialog('직원 수정', '저장', `
+    openDialog(mine ? '내 정보 수정' : '직원 수정', '저장', `
       ${sqlReady() ? `<div class="photo-pick"><div id="preview"></div><div class="actions">
         <input type="file" id="photo" accept="image/*"><label class="btn" for="photo">사진 고르기</label>
         <button class="btn btn-quiet" type="button" id="nophoto">사진 지우기</button></div></div>` : ''}
       ${group('기본 정보', required('이름', 'name', p.name, 40) + (sqlReady()
-        ? text('부서', 'department', p.department, 40) + `<label class="field">직급(결재라인)<select name="job_title">${[...new Set(['', ...RANKS, p.job_title ?? ''])].map(r => option(r, r || '없음', p.job_title ?? '')).join('')}</select></label>` + text('연락처', 'phone', p.phone, 30, 'tel') : ''))}
+        ? text('부서', 'department', p.department, 40) + (mine ? '' : `<label class="field">직급(결재라인)<select name="job_title">${[...new Set(['', ...[...RANKS].reverse(), p.job_title ?? ''])].map(r => option(r, r || '없음', p.job_title ?? '')).join('')}</select></label>`) + text('연락처', 'phone', p.phone, 30, 'tel') : ''))}
+      ${mine ? '<p class="sub">직급과 권한은 관리자가 정해요.</p>' : ''}
       ${group('권한', self ? '' : `<label class="field">권한<select name="role">${Object.entries(ROLES).map(([k, v]) => option(k, v, p.role)).join('')}</select></label>
         ${p.left_on ? '' : `<label class="field">계정<select name="active">${option('true', '사용', String(p.active))}${option('false', '끄기', String(p.active))}</select></label>`}`)}
-      ${sqlReady() ? group('관리자만 보는 정보', `<label class="field">입사일<input type="date" name="hired_on" value="${esc(secret?.hired_on ?? '')}"></label>
+      ${sqlReady() && !mine ? group('관리자만 보는 정보', `<label class="field">입사일<input type="date" name="hired_on" value="${esc(secret?.hired_on ?? '')}"></label>
         <label class="field">메모<textarea name="memo" maxlength="500">${esc(secret?.memo ?? '')}</textarea></label>`) : ''}`,
       async d => {
+        if (mine) {
+          const own = sqlReady() ? { p_department: d.department, p_phone: d.phone, p_photo: photo } : { p_department: '', p_phone: '', p_photo: null };
+          await api('/rest/v1/rpc/update_my_profile', { method: 'POST', body: { p_name: d.name, ...own } })
+            .catch(e => { if (e.code !== 'PGRST202') throw e; throw new Error('관리자에게 supabase/16_내프로필.sql 실행을 요청해 주세요.'); });
+          return;
+        }
         const body = { name: d.name };
         if (!self) Object.assign(body, { role: d.role }, p.left_on ? {} : { active: d.active === 'true' });
         if (sqlReady()) Object.assign(body, { department: d.department.trim(), job_title: d.job_title.trim(), phone: d.phone.trim(), photo });
