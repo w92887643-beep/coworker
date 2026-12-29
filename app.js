@@ -362,7 +362,7 @@ function taskRow(t) {
     ${late ? '<span class="badge b-check">지연</span>' : ''}<span class="badge ${STATUS[t.status][1]}">${STATUS[t.status][0]}</span>
     ${canEdit(t) ? `<button class="btn btn-quiet step" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
-    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
+    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 지시">지시${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
 }
 
 // 홈의 상자에는 가장 최근에 등록한 1건만 보인다. 상자를 누르면 그 화면으로 가고, 화면이 따로 없는 공지만 접어 둔다
@@ -1186,12 +1186,13 @@ function membersOf(p) {
 function orderRow(t) {
   const next = t.status === 'wait' ? '시작' : t.status === 'doing' ? '완료' : '다시 열기';
   const late = lateDays(t);
+  const last = (comments ?? []).find(c => c.task_id === t.id && !c.auto);
   return `<li class="order s-${t.status}"><span class="badge ${late ? 'b-fail' : STATUS[t.status][1]}">${late ? '지연' : STATUS[t.status][0]}</span>
-    <span><span class="order-title">${esc(t.title)}${newTag('tasks', t.id)}</span>${t.stage ? `<span class="sub">${esc(t.stage)}</span>` : ''}</span>
+    <span><span class="order-title">${esc(t.title)}${newTag('tasks', t.id)}</span>${t.stage ? `<span class="sub">${esc(t.stage)}</span>` : ''}${last ? `<span class="sub order-note">${esc(nameOf(last.author))}: ${esc(last.body)}</span>` : ''}</span>
     <span class="order-due${late ? ' late' : ''}">${md(t.due)}${late ? ` · ${late}일 지남` : ''}</span>
     <span class="order-acts">${canEdit(t) ? `<button class="btn" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
-    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</span></li>`;
+    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 지시">지시${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</span></li>`;
 }
 
 function memberCard(p, who) {
@@ -1201,7 +1202,6 @@ function memberCard(p, who) {
   const doing = rows.find(t => t.status === 'doing');
   const [state, cls] = late ? [`지연 ${late}건`, 'late'] : !rows.length ? ['지시 없음', ''] : done === rows.length ? ['모두 완료', 'ok'] : [doing ? `${doing.title} 중` : '시작 전', ''];
   const role = [who.id === p.owner && '책임', p.members?.[who.id]].filter(Boolean).join(' · ');
-  const open = memberToggled.get(key) ?? done < rows.length;
   // 팀장·관리자·책임자는 누구에게나, 직원은 자기에게만 넣을 수 있다
   const boss = manager() || owns(p), can = !p.archived && who.active && (boss || who.id === me.id);
   const value = draft.order[key] ?? {};
@@ -1209,11 +1209,13 @@ function memberCard(p, who) {
       <input name="title" maxlength="200" required placeholder="${esc(who.name)} 님에게 지시할 내용" aria-label="지시할 내용" value="${esc(value.title ?? '')}">
       <label>마감 <input type="date" name="due" required value="${esc(value.due ?? today())}"></label>
       <button class="btn btn-primary">보내기</button></form>` : '';
+  const open = memberToggled.get(key) ?? done < rows.length;
   return `<section class="card member" data-member="${who.id}">
     <div class="member-head"><button type="button" class="member-name" data-act="member" data-v="${key}" aria-expanded="${open}"><strong>${esc(who.name)}</strong>${role ? `<span class="sub">${esc(role)}</span>` : ''}</button>
       <div class="member-state"><div><span class="${cls}">${esc(state)}</span><span>${done} / ${rows.length} 완료</span></div><progress max="${rows.length || 1}" value="${done}" aria-label="${esc(who.name)} 진행"></progress></div>
       ${can ? `<button class="btn" data-act="order" data-v="${key}" aria-expanded="${ordering === key}">${boss ? '업무 지시' : '할 일 추가'}</button>` : '<span></span>'}</div>
-    ${open && rows.length ? `<ul class="rows">${rows.map(orderRow).join('')}</ul>` : ''}${form}</section>`;
+    ${open && rows.length ? `<ul class="rows">${rows.map(orderRow).join('')}</ul>` : ''}
+    ${form}</section>`;
 }
 
 function wideDetail(p, own, { names, now, add, card, other, moves }) {
@@ -1232,22 +1234,36 @@ function wideDetail(p, own, { names, now, add, card, other, moves }) {
     <details class="pj-others" data-more="all-${p.id}" ${opened.has(`all-${p.id}`) ? 'open' : ''}><summary>${names.length ? '단계별로 보기' : '할 일 전체 보기'}</summary>${all}</details>`;
 }
 
+const DUTIES = ['총괄', '자료수집', '현장조사', '사진 정리', '도면 작성', '보고서 작성', '검토', '납품'];
+// '+' 는 직접 입력
+function rolePick(x, now = '') {
+  const picked = !now || DUTIES.includes(now) ? now : '+';
+  return `<select data-role="${esc(x.id)}" aria-label="${esc(x.name)} 맡은 일">${[['', '없음'], ...DUTIES.map(r => [r, r]), ['+', '+ 직접 입력']].map(([v, l]) => option(v, l, picked)).join('')}</select>
+    <input data-custom="${esc(x.id)}" maxlength="40" placeholder="맡은 일 직접 입력" aria-label="${esc(x.name)} 맡은 일 직접 입력" value="${esc(picked === '+' ? now : '')}" ${picked === '+' ? '' : 'hidden'}>`;
+}
+
 function membersDialog(p) {
   if (!membersReady()) return toast('supabase/17_참여자.sql 을 먼저 실행해 주세요.');
   const fixed = new Set([p.owner, ...tasks.filter(t => t.project_id === p.id).map(t => t.assignee)]);
   const rows = people.filter(x => x.active).map(x => {
     const on = fixed.has(x.id) || x.id in p.members;
     return `<div class="member-pick"><label><input type="checkbox" value="${esc(x.id)}" ${on ? 'checked' : ''} ${fixed.has(x.id) ? 'disabled' : ''}>${esc(x.name)}</label>
-      <input data-role="${esc(x.id)}" maxlength="40" placeholder="맡은 일" aria-label="${esc(x.name)} 맡은 일" value="${esc(p.members[x.id] ?? '')}"></div>`;
+      ${rolePick(x, p.members[x.id])}</div>`;
   }).join('');
   openDialog('참여자 설정', '저장', `<div class="group">${rows}</div><p class="sub">책임자와 할 일을 맡은 사람은 저절로 참여자예요.</p>`, async () => {
     const members = {};
     for (const box of document.querySelectorAll('#dlg-body .member-pick input[type=checkbox]')) {
-      const role = document.querySelector(`#dlg-body [data-role="${box.value}"]`).value.trim();
+      const pick = document.querySelector(`#dlg-body [data-role="${box.value}"]`).value;
+      const role = pick === '+' ? document.querySelector(`#dlg-body [data-custom="${box.value}"]`).value.trim() : pick;
       if (box.checked && (!box.disabled || role)) members[box.value] = role;
     }
     await write('PATCH', 'projects', { members }, p.id);
   });
+  for (const select of document.querySelectorAll('#dlg-body select[data-role]')) select.onchange = () => {
+    const input = document.querySelector(`#dlg-body [data-custom="${select.dataset.role}"]`);
+    input.hidden = select.value !== '+';
+    if (!input.hidden) input.focus();
+  };
 }
 
 async function sendOrder(form) {
@@ -1444,10 +1460,10 @@ views.projects = () => {
 // 할 일 하나의 댓글 창
 function talkDialog(task) {
   const thread = comments.filter(c => c.task_id === task.id).reverse();
-  openDialog('댓글', '남기기', `<p>${esc(task.title)}</p>
-    <div class="group thread">${list(thread.map(c => commentRow(c, false)), '아직 댓글이 없어요.')}</div>
-    <div class="group"><label class="field">댓글<textarea name="body" maxlength="1000" required></textarea></label></div>`,
-    async d => { await addComment({ project_id: task.project_id, task_id: task.id, body: d.body }); return '남겼어요.'; });
+  openDialog('일반 지시', '보내기', `<p>${esc(task.title)}</p>
+    <div class="group thread">${list(thread.map(c => commentRow(c, false)), '아직 지시가 없어요.')}</div>
+    <div class="group"><label class="field">지시 내용·답글<textarea name="body" maxlength="1000" required></textarea></label></div>`,
+    async d => { await addComment({ project_id: task.project_id, task_id: task.id, body: d.body }); return '보냈어요.'; });
 }
 async function addComment(body) {
   if (!body.body.trim()) throw new Error('내용을 적어 주세요.');
@@ -1796,7 +1812,7 @@ function taskBoard() {
   return `<div class="filter">${select('project', '과업', projects.map(p => [String(p.id), p.name]))}${select('who', '담당자', people.map(p => [p.id, p.name]))}${select('status', '상태', Object.entries(STATUS).map(([k, v]) => [k, v[0]]))}</div>
     <div class="master"><section class="card"><h2>할 일 목록 ${rows.length}</h2>${table('tasks', TASK_COLS, rows, t, '조건에 맞는 할 일이 없어요.')}</section>
     ${t ? `<section class="card detail"><h2>상세</h2><dl class="info"><dt>할 일</dt><dd>${esc(t.title)}</dd><dt>과업</dt><dd><a href="#projects/${t.project_id}">${esc(projectOf(t.project_id))}</a></dd><dt>담당자</dt><dd>${esc(nameOf(t.assignee))}</dd><dt>마감일</dt><dd>${md(t.due)}</dd><dt>상태</dt><dd>${STATUS[t.status][0]}</dd></dl>
-      <div class="dlg-actions">${comments ? `<button class="btn" data-act="talk" data-id="${t.id}">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}${canEdit(t) ? `<button class="btn" data-act="editTask" data-id="${t.id}">수정</button><button class="btn" data-act="step" data-id="${t.id}">${next}</button>` : ''}</div></section>` : ''}</div>`;
+      <div class="dlg-actions">${comments ? `<button class="btn" data-act="talk" data-id="${t.id}">지시${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}${canEdit(t) ? `<button class="btn" data-act="editTask" data-id="${t.id}">수정</button><button class="btn" data-act="step" data-id="${t.id}">${next}</button>` : ''}</div></section>` : ''}</div>`;
 }
 const projectViews = views.projects;
 views.projects = () => projectViews() + (isWide() && !currentProject() && projects.length ? taskBoard() : '');
