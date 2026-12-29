@@ -1519,7 +1519,7 @@ dialog.addEventListener('click', e => {
 
 // ---------- 업무보고(일일·주간), 팀 제출 현황, 지난 보고, 결재 첨부 ----------
 // daily 가 null 이면 supabase/09_보고.sql 을 아직 적용하지 않은 것이다. 그때는 주간 보고만 보여 준다
-let reportTab = 'mine', reportDay = 0, teamKind = 'day', teamDate = new Date(), pastWho = '';
+let reportTab = 'mine', reportDay = 0, teamKind = 'day', teamDate = new Date(), pastWho = '', teamPick = '';
 
 const shiftDay = (date, days) => { const d = new Date(date); d.setDate(d.getDate() + days); return d; };
 const tabButton = (act, value, label, on) => `<button class="btn" data-act="${act}" data-v="${value}" aria-pressed="${on}">${label}</button>`;
@@ -1554,7 +1554,7 @@ function dailyCard() {
   return `<section class="card field"><div class="cal-head"><h2>일일 보고</h2>
       <span class="toolbar">${tabButton('reportDay', 0, '오늘', reportDay === 0)}${tabButton('reportDay', 1, '어제', reportDay === 1)}</span></div>
     <p class="sub">${md(day)} · ${sent ? '제출했어요. 고치면 다시 저장돼요.' : '아직 제출하지 않았어요.'}</p>
-    ${DAILY_PARTS.map(([k, label]) => `<label class="field">${label}<textarea id="daily-${k}" data-daily="${k}" rows="3" maxlength="700">${esc(dailyValues(day, sent)[k])}</textarea></label>`).join('')}
+    <div class="report-fields">${DAILY_PARTS.map(([k, label]) => `<label class="field">${label}<textarea id="daily-${k}" data-daily="${k}" rows="3" maxlength="700">${esc(dailyValues(day, sent)[k])}</textarea></label>`).join('')}</div>
     <div class="dlg-actions"><button class="btn btn-primary" data-act="sendDaily" data-day="${day}">${sent ? '고쳐서 제출' : '일일 보고 제출'}</button></div></section>`;
 }
 
@@ -1589,16 +1589,25 @@ function teamStatus() {
   // 관리자와 대표는 낸 경우에만 목록에 넣는다
   const members = people.filter(p => p.active && ((p.role !== 'admin' && p.job_title !== '대표') || found(p)));
   const missing = members.filter(p => !found(p));
+  const badge = r => !r ? '<span class="badge b-check">미제출</span>' : byDay ? '<span class="badge b-done">제출</span>' : approvalBadge(r);
   const rows = [...missing, ...members.filter(found)].map(p => {
     const r = found(p);
     return `<li><div class="grow">${esc(p.name)}${r ? newTag(byDay ? 'daily_reports' : 'approvals', r.id) : ''}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></div>
-      ${!r ? '<span class="badge b-check">미제출</span>' : byDay ? '<span class="badge b-done">제출</span>' : approvalBadge(r)}
+      ${badge(r)}
       ${r ? `<div class="wide">${reportBody('내용 보기', r.body)}</div>` : ''}</li>`;
   });
-  return `<div class="toolbar">${tabButton('teamKind', 'day', '일일', byDay)}${tabButton('teamKind', 'week', '주간', !byDay)}</div>
-    <section class="card"><div class="cal-head"><h2>${byDay ? md(key) : `${md(key)} 주`}</h2>
+  const kinds = `<div class="toolbar">${tabButton('teamKind', 'day', '일일', byDay)}${tabButton('teamKind', 'week', '주간', !byDay)}</div>`;
+  const top = `<section class="card"><div class="cal-head"><h2>${byDay ? md(key) : `${md(key)} 주`}</h2>
       <button class="btn btn-quiet" data-act="teamMove" data-v="-1">이전</button><button class="btn btn-quiet" data-act="teamMove" data-v="1">다음</button></div>
-    <p class="sub">미제출 ${missing.length}명 / ${members.length}명</p>${list(rows, '보고할 직원이 없어요.')}</section>`;
+    <p class="sub">미제출 ${missing.length}명 / ${members.length}명</p>`;
+  if (!isWide()) return `${kinds}${top}${list(rows, '보고할 직원이 없어요.')}</section>`;
+  // 고른 사람이 없으면 처음으로 낸 사람
+  const shown = members.find(p => p.id === teamPick) ?? members.find(found) ?? members[0], r = shown && found(shown);
+  const names = [...missing, ...members.filter(found)].map(p => `<li><button type="button" class="team-pick" data-act="teamPick" data-v="${p.id}" aria-current="${p === shown}">
+      <span class="grow">${esc(p.name)}${found(p) ? newTag(byDay ? 'daily_reports' : 'approvals', found(p).id) : ''}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></span>${badge(found(p))}</button></li>`);
+  return `${kinds}<div class="report-two team">${top}${list(names, '보고할 직원이 없어요.')}</section>
+    <section class="card"><div class="cal-head"><h2>${shown ? `${esc(shown.name)} · ${byDay ? '일일 보고' : '주간 보고'}` : '보고 내용'}</h2></div>
+    ${r ? `<p class="pre">${esc(r.body)}</p>` : '<p class="sub">아직 낸 보고가 없어요.</p>'}</section></div>`;
 }
 
 function pastReports() {
@@ -1612,16 +1621,17 @@ function pastReports() {
 }
 
 views.report = () => {
-  const top = `<div class="reading">${head('업무보고', esc(me.name))}`;
+  const top = `<div class="reading report">${head('업무보고', esc(me.name))}`;
   if (!daily) return `${top}${me.role === 'admin' ? '<p class="sunken">일일 보고와 팀 현황을 쓰려면 supabase/09_보고.sql 을 먼저 실행해 주세요.</p>' : ''}${weeklyCard()}</div>`;
   const tab = reportTab === 'team' && !manager() ? 'mine' : reportTab;
   return `${top}<div class="toolbar">${tabButton('reportTab', 'mine', '내 보고', tab === 'mine')}${manager() ? tabButton('reportTab', 'team', `팀 현황${newsOf('report').length ? NEW_TAG : ''}`, tab === 'team') : ''}${tabButton('reportTab', 'past', '지난 보고', tab === 'past')}</div>
-    ${tab === 'team' ? teamStatus() : tab === 'past' ? pastReports() : dailyCard() + weeklyCard()}</div>`;
+    ${tab === 'team' ? teamStatus() : tab === 'past' ? pastReports() : isWide() ? `<div class="report-two">${dailyCard()}${weeklyCard()}</div>` : dailyCard() + weeklyCard()}</div>`;
 };
 
 Object.assign(actions, {
   reportTab: el => { reportTab = el.dataset.v; render(); },
   reportDay: el => { reportDay = +el.dataset.v; render(); },
+  teamPick: el => { teamPick = el.dataset.v; render(); },
   teamKind: el => { teamKind = el.dataset.v; render(); },
   teamMove(el) { teamDate = shiftDay(teamDate, +el.dataset.v * (teamKind === 'day' ? 1 : 7)); render(); },
   async sendDaily(el) {

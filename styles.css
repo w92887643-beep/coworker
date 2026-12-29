@@ -298,6 +298,17 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .reading { max-width: none; margin: 0; }
   .reading > :not(.head) { max-width: 960px; }
   .reading > .toolbar { width: max-content; display: flex; }
+  /* 업무보고: 왼쪽 일일, 오른쪽 주간. 팀 현황은 왼쪽 명단, 오른쪽 내용 */
+  .reading.report > .report-two { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 12px; align-items: stretch; max-width: 1280px; }
+  .reading.report > .report-two.team { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; }
+  .report-two > .card { margin-top: 0; }
+  .report-two .report-fields .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: start; margin-top: 8px; }
+  .report-two .report-fields textarea { min-height: 0; height: 84px; }
+  .report-two .card ul:not(.rows) { max-height: 96px; overflow-y: auto; margin: 0; }
+  .report-two .group-title.field { margin-top: 8px; }
+  .report-two #memo, .report-two #plan { min-height: 0; height: 60px; }
+  .team-pick { display: flex; align-items: center; gap: 12px; width: 100%; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  .team-pick:hover, .team-pick[aria-current="true"] { background: var(--fill); }
   .staff { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; max-width: 1100px; }
   .staff-list, .staff-detail { display: grid; gap: 12px; min-width: 0; }
   /* 검색칸은 첫 줄에 두고, 목록 상자와 상세 상자는 같은 줄에서 시작한다 */
