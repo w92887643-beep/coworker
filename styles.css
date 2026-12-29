@@ -304,6 +304,23 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .report-two > .card { margin-top: 0; }
   .report-two .report-fields .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: start; margin-top: 8px; }
   .report-two .report-fields textarea { min-height: 0; height: 84px; }
+  /* 내 보고는 화면 높이에 맞춰 칸이 늘고 줄어 스크롤이 생기지 않는다 */
+  main:has(.report-two:not(.team)) { padding-bottom: 12px; }
+  .reading.report:has(> .report-two:not(.team)) { display: flex; flex-direction: column; height: calc(100vh - 68px); }
+  .reading.report:has(> .report-two:not(.team)) > * { flex: none; }
+  .reading.report:has(> .report-two:not(.team)) > .head { margin-bottom: 8px; }
+  .reading.report > .report-two:not(.team) { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .report-two:not(.team) > .card { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+  .report-two:not(.team) > .card > * { flex: none; }
+  .report-two:not(.team) .report-fields { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .report-two:not(.team) .report-fields .field { flex: 1; min-height: 40px; grid-template-rows: minmax(0, 1fr); align-items: stretch; margin-top: 6px; }
+  .report-two:not(.team) .report-fields textarea { height: 100%; resize: none; }
+  .report-two:not(.team) > .card > label.field { flex: 1; min-height: 52px; margin-top: 4px; }
+  .report-two:not(.team) #memo, .report-two:not(.team) #plan { flex: 1; height: auto; min-height: 0; resize: none; }
+  .report-two:not(.team) .group-title.field { margin-top: 4px; }
+  .report-two:not(.team) p { margin: 4px 0; }
+  .report-two:not(.team) .group-title.field { margin-bottom: 0; }
+  .report-two:not(.team) .dlg-actions { margin-top: 8px; padding-top: 0; }
   .report-two .card ul:not(.rows) { max-height: 96px; overflow-y: auto; margin: 0; }
   .report-two .group-title.field { margin-top: 8px; }
   .report-two #memo, .report-two #plan { min-height: 0; height: 60px; }
