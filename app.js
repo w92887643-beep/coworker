@@ -1160,10 +1160,42 @@ function stageCards(p, own) {
   const other = own.filter(t => !names.includes(t.stage));
   const moves = (manager() || owns(p)) && !p.archived ? `<div class="dlg-actions">${now ? `<button class="btn" data-act="moveStage" data-id="${p.id}" data-v="-1">이전 단계로</button>` : ''}
     ${now < names.length ? `<button class="btn btn-primary" data-act="moveStage" data-id="${p.id}" data-v="1">${now === names.length - 1 ? '과업 완료' : '다음 단계로'}</button>` : ''}</div>` : '';
+  if (isWide()) return wideStages(p, own, { names, now, add, card, other, moves });
   return `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}</div>
       ${progressBar(p)}<ol class="stages">${names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓ ' : ''}${esc(n)}</li>`).join('')}</ol>${moves}</section>
     <div class="grid stage-grid">${names.map((n, i) => { const rows = tasksIn(p, n); return card(`${i + 1}. ${esc(n)} ${rows.filter(t => t.status === 'done').length} / ${rows.length}`, rows, add(n), i === now ? 'current' : ''); }).join('')}
       ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`;
+}
+
+// PC: 번호가 붙은 단계 줄과 '지금 할 일' 상자를 크게 보이고, 나머지 단계는 접어 둔다
+const lateDays = t => t.status === 'done' ? 0 : Math.max(0, Math.round((Date.parse(today()) - Date.parse(t.due)) / 864e5));
+const doneLast = (a, b) => (a.status === 'done') - (b.status === 'done') || a.due.localeCompare(b.due) || a.id - b.id;
+function orderRow(t) {
+  const next = t.status === 'wait' ? '시작' : t.status === 'doing' ? '완료' : '다시 열기';
+  const late = lateDays(t);
+  return `<li class="order s-${t.status}"><span class="badge ${late ? 'b-fail' : STATUS[t.status][1]}">${late ? '지연' : STATUS[t.status][0]}</span>
+    <span class="order-title">${esc(t.title)}${newTag('tasks', t.id)}</span><span>${esc(nameOf(t.assignee))}</span>
+    <span class="order-due${late ? ' late' : ''}">${md(t.due)}${late ? ` · ${late}일 지남` : ''}</span>
+    <span class="order-acts">${canEdit(t) ? `<button class="btn" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
+    <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
+    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</span></li>`;
+}
+
+function wideStages(p, own, { names, now, add, card, other, moves }) {
+  const count = rows => `${rows.filter(t => t.status === 'done').length} / ${rows.length}`;
+  const steps = names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓' : i + 1} ${esc(n)}${i === now ? `<span>지금 · ${count(tasksIn(p, n))}</span>` : ''}</li>`).join('');
+  const name = names[now], rows = now < names.length ? tasksIn(p, name).sort(doneLast) : [];
+  const order = p.archived ? '' : `<button class="btn btn-primary" data-act="addTask" data-stage="${esc(name ?? '')}">${manager() || owns(p) ? '업무 지시' : '할 일 추가'}</button>`;
+  const current = now < names.length ? `<section class="card field current"><div class="cal-head"><h2>지금 할 일 · ${now + 1}. ${esc(name)} ${count(rows)}</h2>${order}</div>
+    ${list(rows.map(orderRow), '이 단계에 지시한 일이 없어요.')}</section>` : '';
+  const rest = names.map((n, i) => ({ n, i })).filter(x => x.i !== now);
+  const summary = now < names.length ? `지난 단계 ${now}개 · 다음 단계 ${names.length - now - 1}개` : `단계별 할 일 ${names.length}개 단계`;
+  const fold = rest.length ? `<details class="pj-others" data-more="stages-${p.id}" ${opened.has(`stages-${p.id}`) || !current ? 'open' : ''}><summary>${summary}</summary>
+    <div class="grid stage-grid">${rest.map(({ n, i }) => card(`${i + 1}. ${esc(n)} ${count(tasksIn(p, n))}`, tasksIn(p, n), add(n))).join('')}</div></details>` : '';
+  return `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}${dueBadge(p)}</div>
+      <ol class="stages steps">${steps}</ol>${moves}</section>
+    ${current}${fold}
+    ${other.length ? `<div class="grid stage-grid">${card(`단계 없음 ${other.length}`, other, '')}</div>` : ''}`;
 }
 
 // 할 일 창의 단계 고르기. 과업을 바꾸면 그 과업의 단계로 바뀐다
@@ -1275,13 +1307,29 @@ function projectRow(p) {
   const news = newsOf('projects').some(([table, id]) => (table === 'tasks' ? tasks : comments).find(x => x.id === id)?.project_id === p.id);
   const bar = names.length ? `<span class="pj-seg" role="img" aria-label="진행률 ${progressOf(p)}%">${names.map((n, i) => `<i class="${i < now ? 'done' : i === now ? (lateNow(p) ? 'late' : 'now') : ''}"></i>`).join('')}</span>` : '';
   const state = [names.length ? (now < names.length ? names[now] : '완료') : '단계 없음', left ? `남은 할 일 ${left}` : own.length ? '남은 할 일 없음' : '할 일 없음'].join(' · ');
+  if (isWide()) return wideProjectRow(p, own, news);
   return `<li class="pj-row"><div class="pj-name"><a href="#projects/${p.id}">${esc(p.name)}</a>${news ? NEW_TAG : ''}${p.client ? `<span class="sub">${esc(p.client)}</span>` : ''}</div>
     <div class="pj-state">${bar}<span class="sub">${esc(state)}</span></div>
     <span class="pj-owner">${p.owner ? esc(nameOf(p.owner)) : ''}</span>${dueBadge(p)}</li>`;
 }
 
+// PC: 현재 단계와 다음 할 일(담당자·마감)을 과업을 열지 않고 보인다
+function wideProjectRow(p, own, news) {
+  const names = stagesOf(p), now = stageNow(p);
+  const open = own.filter(t => t.status !== 'done');
+  const here = open.filter(t => t.stage === names[now]);
+  const next = (here.length ? here : open).sort(doneLast)[0];
+  const late = next ? lateDays(next) : 0;
+  const stage = !names.length ? '단계 없음' : now < names.length ? `${now + 1}/${names.length} ${names[now]}` : '완료';
+  const who = [p.client, p.owner && `책임자 ${nameOf(p.owner)}`].filter(Boolean).join(' · ');
+  return `<li class="pj-row"><div class="pj-name"><a href="#projects/${p.id}">${esc(p.name)}</a>${news ? NEW_TAG : ''}${who ? `<span class="sub">${esc(who)}</span>` : ''}</div>
+    <div class="pj-state"><span class="pj-stage${lateNow(p) ? ' late' : ''}">${esc(stage)}</span>${names.length ? progressBar(p) : ''}</div>
+    <div class="pj-next">${next ? `<span>다음: ${esc(next.title)}</span><span class="sub${late ? ' late' : ''}">${esc(nameOf(next.assignee))} · ${late ? `지연 ${late}일` : md(next.due)}${open.length > 1 ? ` · 남은 일 ${open.length}` : ''}</span>`
+      : `<span class="sub">${own.length ? '남은 할 일 없음' : '할 일 없음'}</span>`}</div>${dueBadge(p)}</li>`;
+}
+
 const projectRows = (items, empty) => items.length
-  ? `<ul class="rows"><li class="pj-row pj-head" aria-hidden="true"><span>과업 · 발주처</span><span>진행 단계</span><span>책임자</span><span>마감</span></li>${[...items].sort(byUrgency).map(projectRow).join('')}</ul>`
+  ? `<ul class="rows"><li class="pj-row pj-head" aria-hidden="true">${(isWide() ? ['과업 · 발주처', '현재 단계', '다음 할 일', '마감'] : ['과업 · 발주처', '진행 단계', '책임자', '마감']).map(h => `<span>${h}</span>`).join('')}</li>${[...items].sort(byUrgency).map(projectRow).join('')}</ul>`
   : `<p class="sub">${empty}</p>`;
 
 function projectList() {
