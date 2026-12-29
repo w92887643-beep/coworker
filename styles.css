@@ -396,18 +396,32 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   .stages.steps li.done { border-top-color: var(--success); color: var(--success); }
   .stages.steps li.now { border-top-color: var(--accent); color: var(--link); font-size: var(--text-lg); font-weight: 700; }
   .stages.steps li span { display: block; font-size: var(--text-xs); }
-  .rows li.order { display: grid; grid-template-columns: 56px minmax(0, 1fr) 80px 130px 200px; gap: 4px 12px; }
+  .member-title { display: flex; justify-content: space-between; align-items: center; margin: 16px 0 8px; }
+  .card.member { padding: 10px 16px; }
+  .card.member + .card.member { margin-top: 8px; }
+  .member-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+  .member-name { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--text-lg); text-align: left; cursor: pointer; }
+  .member-state > div { display: flex; justify-content: space-between; gap: 8px; }
+  .member-state .late { color: var(--danger); font-weight: 700; }
+  .member-state .ok { color: var(--success); }
+  .member .rows { margin-top: 8px; border-top: 0.5px solid var(--line); }
+  .order-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .order-form > input { flex: 1; min-width: 200px; }
+  .member-pick { display: flex; align-items: center; gap: 12px; padding: 6px 12px; }
+  .member-pick label { min-width: 96px; }
+  .member-pick > input { flex: 1; min-width: 0; }
+  .rows li.order { display: grid; grid-template-columns: 56px minmax(0, 1fr) 130px 200px; gap: 4px 12px; }
   .order .badge { text-align: center; }
-  .order-title { font-weight: 600; }
+  .order-title { display: block; font-weight: 600; }
   .order-due.late { color: var(--danger); font-weight: 700; }
   .order-acts { display: flex; justify-content: flex-end; gap: 4px; }
-  .order.s-done > span:not(.order-acts, .badge) { color: var(--text-muted); font-weight: 400; }
+  .order.s-done .order-title { color: var(--text-muted); font-weight: 400; }
   .pj-others { margin: 12px 0 16px; }
 }
 @media (min-width: 768px) and (max-width: 1100px) {
   .master { flex-direction: column; align-items: stretch; }
   .master > .detail { width: auto; position: static; }
-  .rows li.order { grid-template-columns: 56px minmax(0, 1fr) auto auto; }
+  .rows li.order { grid-template-columns: 56px minmax(0, 1fr) auto; }
   .order-acts { grid-column: 1 / -1; }
   .grid, .split { grid-template-columns: minmax(0, 1fr); }
   #topSearch { width: 220px; }

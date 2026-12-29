@@ -219,7 +219,7 @@ let approvals = [], notices = [], tab = 'wait';
 let links = [], linkSearch = '';
 let events = [];  // 07_일정.sql 적용 전에는 null
 let resources = [];  // 장비·차량. 14_책임자_예약.sql 적용 전에는 null(책임자 권한도 그때부터)
-const draft = { memo: '', plan: '', from: null, comment: {}, daily: {} };
+const draft = { memo: '', plan: '', from: null, comment: {}, order: {}, daily: {} };
 let reads = [];  // 공지 읽음. 10_편의.sql 적용 전에는 null
 let daily = [];  // 일일 보고. 09_보고.sql 적용 전에는 null
 let comments = [];  // 08_과업상세.sql 적용 전에는 null
@@ -1163,42 +1163,108 @@ function stageCards(p, own) {
   const other = own.filter(t => !names.includes(t.stage));
   const moves = (manager() || owns(p)) && !p.archived ? `<div class="dlg-actions">${now ? `<button class="btn" data-act="moveStage" data-id="${p.id}" data-v="-1">이전 단계로</button>` : ''}
     ${now < names.length ? `<button class="btn btn-primary" data-act="moveStage" data-id="${p.id}" data-v="1">${now === names.length - 1 ? '과업 완료' : '다음 단계로'}</button>` : ''}</div>` : '';
-  if (isWide()) return wideStages(p, own, { names, now, add, card, other, moves });
+  if (isWide()) return wideDetail(p, own, { names, now, add, card, other, moves });
   return `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}</div>
       ${progressBar(p)}<ol class="stages">${names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓ ' : ''}${esc(n)}</li>`).join('')}</ol>${moves}</section>
     <div class="grid stage-grid">${names.map((n, i) => { const rows = tasksIn(p, n); return card(`${i + 1}. ${esc(n)} ${rows.filter(t => t.status === 'done').length} / ${rows.length}`, rows, add(n), i === now ? 'current' : ''); }).join('')}
       ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`;
 }
 
-// PC: 번호가 붙은 단계 줄과 '지금 할 일' 상자를 크게 보이고, 나머지 단계는 접어 둔다
+// ----- PC: 번호가 붙은 단계 줄, 그 아래 직원별 업무와 지시 (17_참여자.sql) -----
 const lateDays = t => t.status === 'done' ? 0 : Math.max(0, Math.round((Date.parse(today()) - Date.parse(t.due)) / 864e5));
 const doneLast = (a, b) => (a.status === 'done') - (b.status === 'done') || a.due.localeCompare(b.due) || a.id - b.id;
+const membersReady = () => !!projects.length && projects[0].members !== undefined;
+const memberToggled = new Map(); // 직원 상자를 펼치거나 접은 것
+let ordering = ''; // 지시 칸이 열린 '과업:직원'
+
+// 책임자, 정해 둔 참여자, 할 일을 맡은 사람
+function membersOf(p) {
+  const ids = new Set([p.owner, ...Object.keys(p.members ?? {}), ...tasks.filter(t => t.project_id === p.id).map(t => t.assignee)]);
+  return people.filter(x => ids.has(x.id)).sort((a, b) => (b.id === p.owner) - (a.id === p.owner));
+}
+
 function orderRow(t) {
   const next = t.status === 'wait' ? '시작' : t.status === 'doing' ? '완료' : '다시 열기';
   const late = lateDays(t);
   return `<li class="order s-${t.status}"><span class="badge ${late ? 'b-fail' : STATUS[t.status][1]}">${late ? '지연' : STATUS[t.status][0]}</span>
-    <span class="order-title">${esc(t.title)}${newTag('tasks', t.id)}</span><span>${esc(nameOf(t.assignee))}</span>
+    <span><span class="order-title">${esc(t.title)}${newTag('tasks', t.id)}</span>${t.stage ? `<span class="sub">${esc(t.stage)}</span>` : ''}</span>
     <span class="order-due${late ? ' late' : ''}">${md(t.due)}${late ? ` · ${late}일 지남` : ''}</span>
     <span class="order-acts">${canEdit(t) ? `<button class="btn" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
     ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</span></li>`;
 }
 
-function wideStages(p, own, { names, now, add, card, other, moves }) {
+function memberCard(p, who) {
+  const key = `${p.id}:${who.id}`;
+  const rows = tasks.filter(t => t.project_id === p.id && t.assignee === who.id).sort(doneLast);
+  const done = rows.filter(t => t.status === 'done').length, late = rows.filter(t => lateDays(t)).length;
+  const doing = rows.find(t => t.status === 'doing');
+  const [state, cls] = late ? [`지연 ${late}건`, 'late'] : !rows.length ? ['지시 없음', ''] : done === rows.length ? ['모두 완료', 'ok'] : [doing ? `${doing.title} 중` : '시작 전', ''];
+  const role = [who.id === p.owner && '책임', p.members?.[who.id]].filter(Boolean).join(' · ');
+  const open = memberToggled.get(key) ?? done < rows.length;
+  // 팀장·관리자·책임자는 누구에게나, 직원은 자기에게만 넣을 수 있다
+  const boss = manager() || owns(p), can = !p.archived && who.active && (boss || who.id === me.id);
+  const value = draft.order[key] ?? {};
+  const form = can && ordering === key ? `<form class="order-form" data-key="${key}">
+      <input name="title" maxlength="200" required placeholder="${esc(who.name)} 님에게 지시할 내용" aria-label="지시할 내용" value="${esc(value.title ?? '')}">
+      <label>마감 <input type="date" name="due" required value="${esc(value.due ?? today())}"></label>
+      <button class="btn btn-primary">보내기</button></form>` : '';
+  return `<section class="card member" data-member="${who.id}">
+    <div class="member-head"><button type="button" class="member-name" data-act="member" data-v="${key}" aria-expanded="${open}"><strong>${esc(who.name)}</strong>${role ? `<span class="sub">${esc(role)}</span>` : ''}</button>
+      <div class="member-state"><div><span class="${cls}">${esc(state)}</span><span>${done} / ${rows.length} 완료</span></div><progress max="${rows.length || 1}" value="${done}" aria-label="${esc(who.name)} 진행"></progress></div>
+      ${can ? `<button class="btn" data-act="order" data-v="${key}" aria-expanded="${ordering === key}">${boss ? '업무 지시' : '할 일 추가'}</button>` : '<span></span>'}</div>
+    ${open && rows.length ? `<ul class="rows">${rows.map(orderRow).join('')}</ul>` : ''}${form}</section>`;
+}
+
+function wideDetail(p, own, { names, now, add, card, other, moves }) {
   const count = rows => `${rows.filter(t => t.status === 'done').length} / ${rows.length}`;
   const steps = names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓' : i + 1} ${esc(n)}${i === now ? `<span>지금 · ${count(tasksIn(p, n))}</span>` : ''}</li>`).join('');
-  const name = names[now], rows = now < names.length ? tasksIn(p, name).sort(doneLast) : [];
-  const order = p.archived ? '' : `<button class="btn btn-primary" data-act="addTask" data-stage="${esc(name ?? '')}">${manager() || owns(p) ? '업무 지시' : '할 일 추가'}</button>`;
-  const current = now < names.length ? `<section class="card field current"><div class="cal-head"><h2>지금 할 일 · ${now + 1}. ${esc(name)} ${count(rows)}</h2>${order}</div>
-    ${list(rows.map(orderRow), '이 단계에 지시한 일이 없어요.')}</section>` : '';
-  const rest = names.map((n, i) => ({ n, i })).filter(x => x.i !== now);
-  const summary = now < names.length ? `지난 단계 ${now}개 · 다음 단계 ${names.length - now - 1}개` : `단계별 할 일 ${names.length}개 단계`;
-  const fold = rest.length ? `<details class="pj-others" data-more="stages-${p.id}" ${opened.has(`stages-${p.id}`) || !current ? 'open' : ''}><summary>${summary}</summary>
-    <div class="grid stage-grid">${rest.map(({ n, i }) => card(`${i + 1}. ${esc(n)} ${count(tasksIn(p, n))}`, tasksIn(p, n), add(n))).join('')}</div></details>` : '';
-  return `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}${dueBadge(p)}</div>
-      <ol class="stages steps">${steps}</ol>${moves}</section>
-    ${current}${fold}
-    ${other.length ? `<div class="grid stage-grid">${card(`단계 없음 ${other.length}`, other, '')}</div>` : ''}`;
+  const top = names.length ? `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}${dueBadge(p)}</div>
+      <ol class="stages steps">${steps}</ol>${moves}</section>` : '';
+  const who = membersOf(p);
+  const invite = manager() && !p.archived ? `<button class="btn" data-act="members" data-id="${p.id}">참여자 설정</button>` : '';
+  const all = names.length
+    ? `<div class="grid stage-grid">${names.map((n, i) => card(`${i + 1}. ${esc(n)} ${count(tasksIn(p, n))}`, tasksIn(p, n), add(n), i === now ? 'current' : '')).join('')}
+      ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`
+    : `<section class="card field"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`;
+  return `${top}<div class="member-title"><h2>직원별 업무</h2>${invite}</div>
+    ${who.length ? who.map(x => memberCard(p, x)).join('') : '<p class="sunken">참여자가 없어요. 참여자 설정에서 골라 주세요.</p>'}
+    <details class="pj-others" data-more="all-${p.id}" ${opened.has(`all-${p.id}`) ? 'open' : ''}><summary>${names.length ? '단계별로 보기' : '할 일 전체 보기'}</summary>${all}</details>`;
+}
+
+function membersDialog(p) {
+  if (!membersReady()) return toast('supabase/17_참여자.sql 을 먼저 실행해 주세요.');
+  const fixed = new Set([p.owner, ...tasks.filter(t => t.project_id === p.id).map(t => t.assignee)]);
+  const rows = people.filter(x => x.active).map(x => {
+    const on = fixed.has(x.id) || x.id in p.members;
+    return `<div class="member-pick"><label><input type="checkbox" value="${esc(x.id)}" ${on ? 'checked' : ''} ${fixed.has(x.id) ? 'disabled' : ''}>${esc(x.name)}</label>
+      <input data-role="${esc(x.id)}" maxlength="40" placeholder="맡은 일" aria-label="${esc(x.name)} 맡은 일" value="${esc(p.members[x.id] ?? '')}"></div>`;
+  }).join('');
+  openDialog('참여자 설정', '저장', `<div class="group">${rows}</div><p class="sub">책임자와 할 일을 맡은 사람은 저절로 참여자예요.</p>`, async () => {
+    const members = {};
+    for (const box of document.querySelectorAll('#dlg-body .member-pick input[type=checkbox]')) {
+      const role = document.querySelector(`#dlg-body [data-role="${box.value}"]`).value.trim();
+      if (box.checked && (!box.disabled || role)) members[box.value] = role;
+    }
+    await write('PATCH', 'projects', { members }, p.id);
+  });
+}
+
+async function sendOrder(form) {
+  const key = form.dataset.key, [id, assignee] = key.split(':'), p = projects.find(x => x.id === +id);
+  const title = form.elements.title.value.trim(), due = form.elements.due.value;
+  if (!title || !due) return toast('내용과 마감일을 적어 주세요.');
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    const row = await write('POST', 'tasks', { project_id: p.id, title, assignee, due, status: 'wait', ...(stagesReady() && { stage: stagesOf(p)[stageNow(p)] ?? null }) });
+    if (assignee !== me.id) notify('task', row.id);
+    delete draft.order[key];
+    ordering = '';
+    memberToggled.set(key, true);
+    toast('지시했어요.');
+  } catch (e) { toast(explain(e)); }
+  await refreshView();
 }
 
 // 할 일 창의 단계 고르기. 과업을 바꾸면 그 과업의 단계로 바뀐다
@@ -1267,7 +1333,7 @@ function copyDialog(p) {
     async d => {
       const body = { name: d.name.trim(), description: p.description };
       if (p.description === undefined) delete body.description;
-      if (stagesReady()) Object.assign(body, { stages: stagesOf(p), client: p.client, owner: p.owner, starts_on: d.starts_on, ends_on: p.ends_on ? moved(p.ends_on, d.starts_on) : null });
+      if (stagesReady()) Object.assign(body, { stages: stagesOf(p), client: p.client, owner: p.owner, ...(p.members && { members: p.members }), starts_on: d.starts_on, ends_on: p.ends_on ? moved(p.ends_on, d.starts_on) : null });
       const made = await write('POST', 'projects', body);
       for (const t of own) await write('POST', 'tasks', { project_id: made.id, title: t.title, status: 'wait', due: moved(t.due, d.starts_on),
         assignee: people.some(x => x.id === t.assignee && x.active) ? t.assignee : me.id, ...(stagesReady() && { stage: t.stage }) });
@@ -1358,15 +1424,15 @@ function projectDetail(p) {
     ${head(esc(p.name), `${p.archived ? '보관 · ' : ''}완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, manager() ? `<div><button class="btn" data-act="copyProject" data-id="${p.id}">복사</button> <button class="btn" data-act="editProject" data-id="${p.id}">과업 수정</button></div>` : '')}
     ${about ? `<p class="sub">${esc(about)}</p>` : ''}
     ${p.description ? `<p class="sunken pre">${esc(p.description)}</p>` : ''}
-    ${staged ? stageCards(p, own) : ''}
+    ${staged || isWide() ? stageCards(p, own) : ''}
     <div class="grid">
-      ${staged ? '' : `<section class="card"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`}
+      ${staged || isWide() ? '' : `<section class="card"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`}
       ${files ? `<section class="card"><div class="cal-head"><h2>자료 ${files.length}</h2><button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button></div>${list(files.map(l => linkRow(l)), '등록한 자료가 없어요.')}</section>` : ''}
     </div>
-    ${log ? `<section class="card field"><h2>진행 기록</h2>
+    ${log ? `${isWide() ? `<details class="pj-others" data-more="log-${p.id}" ${opened.has(`log-${p.id}`) ? 'open' : ''}><summary>진행 기록 ${log.length}건</summary>` : ''}<section class="card field"><h2>진행 기록</h2>
       <label class="field">새 기록<textarea id="comment" maxlength="1000" placeholder="진행 상황이나 의견">${esc(draft.comment[p.id] ?? '')}</textarea></label>
       <div class="dlg-actions"><button class="btn btn-primary" data-act="addComment" data-id="${p.id}">남기기</button></div>
-      ${list(log.map(c => commentRow(c, true)), '아직 기록이 없어요.')}</section>`
+      ${list(log.map(c => commentRow(c, true)), '아직 기록이 없어요.')}</section>${isWide() ? '</details>' : ''}`
     : me.role === 'admin' ? '<p class="sunken field">설명, 댓글, 진행 기록을 쓰려면 supabase/08_과업상세.sql 을 먼저 실행해 주세요.</p>' : ''}`;
 }
 
@@ -1405,6 +1471,13 @@ Object.assign(actions, {
     openDialog('단계를 옮길까요?', '옮기기', `<p>${esc(to)}(으)로 옮겨요.</p>${left ? `<p class="sub">지금 단계에 끝내지 않은 할 일이 ${left}건 있어요.</p>` : ''}`,
       () => manager() ? write('PATCH', 'projects', { stage: now + step }, p.id) : rpc('move_stage', { p_id: p.id, p_step: step }));
   },
+  members: el => membersDialog(projects.find(x => x.id === +el.dataset.id)),
+  member(el) { memberToggled.set(el.dataset.v, el.getAttribute('aria-expanded') !== 'true'); render(); },
+  order(el) {
+    ordering = ordering === el.dataset.v ? '' : el.dataset.v;
+    render();
+    $('.order-form input[name=title]')?.focus();
+  },
   talk: el => talkDialog(tasks.find(t => t.id === +el.dataset.id)),
   async addComment(el) {
     const id = +el.dataset.id;
@@ -1417,6 +1490,8 @@ Object.assign(actions, {
   },
   removeComment: el => removeCommentDialog(comments.find(c => c.id === +el.dataset.id)),
 });
+main.addEventListener('submit', e => { if (e.target.matches('.order-form')) { e.preventDefault(); sendOrder(e.target); } });
+main.addEventListener('input', e => { const key = e.target.form?.dataset.key; if (key) (draft.order[key] ??= {})[e.target.name] = e.target.value; });
 main.addEventListener('input', e => { if (e.target.id === 'comment') draft.comment[projectIdInHash()] = e.target.value; });
 // 댓글 창 안의 삭제 버튼(창은 main 밖에 있다)
 dialog.addEventListener('click', e => {
