@@ -661,7 +661,7 @@ function taskDialog(t, stage) {
     <label class="field">과업<select name="project_id">${open.map(p => option(p.id, p.name, first)).join('')}</select></label>
     ${stagesReady() ? '<label class="field stage-pick">단계<select name="stage"></select></label>' : ''}
     <label class="field">담당자<select name="assignee">${who.map(p => option(p.id, p.name, t?.assignee ?? me.id)).join('')}</select></label>
-    <label class="field">마감일<input type="date" name="due" value="${t?.due ?? (page() === 'schedule' ? picked : today())}" required></label>
+    <label class="field">마감일<input type="date" name="due" value="${t?.due ?? today()}" required></label>
     <label class="field">상태<select name="status">${Object.entries(STATUS).map(([k, [label]]) => option(k, label, t?.status ?? 'wait')).join('')}</select></label></div>
     ${t && canDelete(t) ? `<p><button class="btn btn-danger" type="button" id="remove">삭제</button></p>` : ''}`,
     async d => {
@@ -993,9 +993,8 @@ views.schedule = () => {
   }
   // 제목 줄이 좁아지거나 화면이 길어지지 않게 달력 제목 줄에 둔다
   const stock = events && resources && manager() ? '<button class="btn btn-quiet" data-act="resources">장비·차량</button>' : '';
-  const actionsBar = events
-    ? `<div><button class="btn" data-act="addTask">할 일 추가</button> <button class="btn btn-primary" data-act="addEvent">일정 추가</button></div>`
-    : addButton;
+  // 할 일은 과업 화면에서 지시한다. 일정에는 마감일만 보인다
+  const actionsBar = events ? '<button class="btn btn-primary" data-act="addEvent">일정 추가</button>' : '';
   const hint = !events && me.role === 'admin' ? '<p class="sunken">회의·외근·휴가 일정을 쓰려면 supabase/07_일정.sql 을 먼저 실행해 주세요.</p>' : '';
   return head('일정', events ? '<span class="desc">일정과 할 일 마감을 함께 보여 줍니다</span>' : '<span class="desc">마감일 기준으로 보여 줍니다</span>', actionsBar) + hint +
     `<div class="toolbar">
@@ -1137,17 +1136,21 @@ const stagesReady = () => !projects.length || projects[0].stages !== undefined;
 const DEFAULT_STAGES = ['착수', '자료수집', '현장조사', '분석·보고서', '검토', '납품'];
 const stagesOf = p => p.stages ?? [];
 const stageNow = p => Math.min(p.stage ?? 0, stagesOf(p).length);
-const stageName = p => stagesOf(p)[stageNow(p)] ?? '완료';
+const openTasks = p => tasks.filter(t => t.project_id === p.id && t.status !== 'done');
+// 마지막 단계를 지났어도 끝내지 않은 할 일이 있으면 완료가 아니다
+const stageName = p => stagesOf(p)[stageNow(p)] ?? (openTasks(p).length ? '마무리 필요' : '완료');
 const tasksIn = (p, name) => tasks.filter(t => t.project_id === p.id && t.stage === name);
 // 끝낸 단계에, 지금 단계에서 끝낸 할 일의 몫을 더한다
 function progressOf(p) {
   const all = stagesOf(p).length, now = stageNow(p);
   const own = now < all ? tasksIn(p, stagesOf(p)[now]) : [];
-  return Math.floor((now + (own.length ? own.filter(t => t.status === 'done').length / own.length : 0)) / all * 100);
+  const value = Math.floor((now + (own.length ? own.filter(t => t.status === 'done').length / own.length : 0)) / all * 100);
+  return now >= all && openTasks(p).length ? 99 : value;
 }
-const isLate = p => !!p.ends_on && p.ends_on < today() && stageNow(p) < stagesOf(p).length;
+// 과업 마감일이 지났거나, 마감이 지난 할 일이 남아 있으면 지연
+const isLate = p => !finished(p) && ((!!p.ends_on && p.ends_on < today()) || openTasks(p).some(t => t.due < today()));
 function dueText(p) {
-  if (!p.ends_on || stageNow(p) >= stagesOf(p).length) return '';
+  if (!p.ends_on || finished(p)) return '';
   const days = Math.round((Date.parse(p.ends_on) - Date.parse(today())) / 864e5);
   return days > 0 ? `마감 ${days}일 남음` : days ? `마감 ${-days}일 지남` : '오늘 마감';
 }
@@ -1290,9 +1293,8 @@ function removeProjectDialog(p) {
 
 // ----- 목록: 상태로 가려 보고, 지연 → 마감 가까운 순으로 한 줄에 한 과업 -----
 let projectTab = 'open';
-const finished = p => p.archived || (!!stagesOf(p).length && stageNow(p) >= stagesOf(p).length);
-const lateNow = p => !finished(p) && isLate(p);
-const byUrgency = (a, b) => lateNow(b) - lateNow(a) || (a.ends_on || '9999').localeCompare(b.ends_on || '9999') || a.name.localeCompare(b.name, 'ko');
+const finished = p => p.archived || (!!stagesOf(p).length && stageNow(p) >= stagesOf(p).length && !openTasks(p).length);
+const byUrgency = (a, b) => isLate(b) - isLate(a) || (a.ends_on || '9999').localeCompare(b.ends_on || '9999') || a.name.localeCompare(b.name, 'ko');
 
 function dueBadge(p) {
   if (finished(p)) return `<span class="pj-due">${p.archived ? '보관' : '완료'}</span>`;
@@ -1305,8 +1307,8 @@ function projectRow(p) {
   const own = tasks.filter(t => t.project_id === p.id), left = own.filter(t => t.status !== 'done').length;
   const names = stagesOf(p), now = stageNow(p);
   const news = newsOf('projects').some(([table, id]) => (table === 'tasks' ? tasks : comments).find(x => x.id === id)?.project_id === p.id);
-  const bar = names.length ? `<span class="pj-seg" role="img" aria-label="진행률 ${progressOf(p)}%">${names.map((n, i) => `<i class="${i < now ? 'done' : i === now ? (lateNow(p) ? 'late' : 'now') : ''}"></i>`).join('')}</span>` : '';
-  const state = [names.length ? (now < names.length ? names[now] : '완료') : '단계 없음', left ? `남은 할 일 ${left}` : own.length ? '남은 할 일 없음' : '할 일 없음'].join(' · ');
+  const bar = names.length ? `<span class="pj-seg" role="img" aria-label="진행률 ${progressOf(p)}%">${names.map((n, i) => `<i class="${i < now ? 'done' : i === now ? (isLate(p) ? 'late' : 'now') : ''}"></i>`).join('')}</span>` : '';
+  const state = [names.length ? stageName(p) : '단계 없음', left ? `남은 할 일 ${left}` : own.length ? '남은 할 일 없음' : '할 일 없음'].join(' · ');
   if (isWide()) return wideProjectRow(p, own, news);
   return `<li class="pj-row"><div class="pj-name"><a href="#projects/${p.id}">${esc(p.name)}</a>${news ? NEW_TAG : ''}${p.client ? `<span class="sub">${esc(p.client)}</span>` : ''}</div>
     <div class="pj-state">${bar}<span class="sub">${esc(state)}</span></div>
@@ -1318,12 +1320,12 @@ function wideProjectRow(p, own, news) {
   const names = stagesOf(p), now = stageNow(p);
   const open = own.filter(t => t.status !== 'done');
   const here = open.filter(t => t.stage === names[now]);
-  const next = (here.length ? here : open).sort(doneLast)[0];
+  const next = finished(p) ? undefined : (here.length ? here : open).sort(doneLast)[0];
   const late = next ? lateDays(next) : 0;
-  const stage = !names.length ? '단계 없음' : now < names.length ? `${now + 1}/${names.length} ${names[now]}` : '완료';
+  const stage = !names.length ? '단계 없음' : now < names.length ? `${now + 1}/${names.length} ${names[now]}` : stageName(p);
   const who = [p.client, p.owner && `책임자 ${nameOf(p.owner)}`].filter(Boolean).join(' · ');
   return `<li class="pj-row"><div class="pj-name"><a href="#projects/${p.id}">${esc(p.name)}</a>${news ? NEW_TAG : ''}${who ? `<span class="sub">${esc(who)}</span>` : ''}</div>
-    <div class="pj-state"><span class="pj-stage${lateNow(p) ? ' late' : ''}">${esc(stage)}</span>${names.length ? progressBar(p) : ''}</div>
+    <div class="pj-state"><span class="pj-stage${isLate(p) ? ' late' : ''}">${esc(stage)}</span>${names.length ? progressBar(p) : ''}</div>
     <div class="pj-next">${next ? `<span>다음: ${esc(next.title)}</span><span class="sub${late ? ' late' : ''}">${esc(nameOf(next.assignee))} · ${late ? `지연 ${late}일` : md(next.due)}${open.length > 1 ? ` · 남은 일 ${open.length}` : ''}</span>`
       : `<span class="sub">${own.length ? '남은 할 일 없음' : '할 일 없음'}</span>`}</div>${dueBadge(p)}</li>`;
 }
@@ -1340,7 +1342,7 @@ function projectList() {
     ? `<label class="field">자료 검색<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="제목이나 태그"></label><div id="found">${found()}</div>`
     : me.role === 'admin' ? '<p class="sunken">자료 링크를 쓰려면 supabase/05_3단계.sql 을 먼저 실행해 주세요.</p>' : '';
   const open = projects.filter(p => !finished(p)), done = projects.filter(finished);
-  const groups = { open: ['진행 중', open], late: ['지연', open.filter(lateNow)], done: ['완료', done], mine: ['내 담당', open.filter(p => p.owner === me.id)] };
+  const groups = { open: ['진행 중', open], late: ['지연', open.filter(isLate)], done: ['완료', done], mine: ['내 담당', open.filter(p => p.owner === me.id)] };
   const tabs = `<div class="toolbar">${Object.entries(groups).map(([k, [label, items]]) => `<button class="btn" data-act="projectTab" data-v="${k}" aria-pressed="${projectTab === k}">${label} ${items.length}</button>`).join('')}</div>`;
   const fold = projectTab === 'open' && done.length ? `<details class="pj-fold"><summary>완료한 과업 ${done.length}건</summary>${projectRows(done, '')}</details>` : '';
   return top + tools + `${tabs}<section class="card field">${projectRows(groups[projectTab][1], '해당하는 과업이 없어요.')}${fold}</section>`;
@@ -1398,6 +1400,8 @@ Object.assign(actions, {
     const p = projects.find(x => x.id === +el.dataset.id), step = +el.dataset.v, now = stageNow(p), names = stagesOf(p);
     const left = step > 0 ? tasksIn(p, names[now]).filter(t => t.status !== 'done').length : 0;
     const to = names[now + step] ? `'${names[now + step]}' 단계` : '완료';
+    const remain = step > 0 && !names[now + step] ? openTasks(p).length : 0;
+    if (remain) return openDialog('아직 완료할 수 없어요', '확인', `<p>끝내지 않은 할 일이 ${remain}건 있어요.</p><p class="sub">할 일을 모두 완료한 뒤에 과업을 완료해 주세요.</p>`, () => {});
     openDialog('단계를 옮길까요?', '옮기기', `<p>${esc(to)}(으)로 옮겨요.</p>${left ? `<p class="sub">지금 단계에 끝내지 않은 할 일이 ${left}건 있어요.</p>` : ''}`,
       () => manager() ? write('PATCH', 'projects', { stage: now + step }, p.id) : rpc('move_stage', { p_id: p.id, p_step: step }));
   },
