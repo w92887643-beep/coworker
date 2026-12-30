@@ -659,3 +659,9 @@ a.notice-pick:hover { color: var(--accent); }
 .notice-view > .badge { align-self: flex-start; width: max-content; }
 .rows li.notice-row > .badge { align-self: center; margin-top: 0; }
 .card.notice-view { padding-top: 16px; }
+
+/* 과업 목록: 줄 전체를 누르면 열린다(이름 링크를 줄 크기로 늘린다) */
+.rows li.pj-row:not(.pj-head) { position: relative; }
+.pj-row .pj-name a::after { content: ""; position: absolute; inset: 0; }
+.rows li.pj-row:not(.pj-head):hover { background: var(--fill); cursor: pointer; }
+.rows li.pj-row:not(.pj-head):hover .pj-name a { color: var(--accent); }

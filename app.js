@@ -1578,10 +1578,9 @@ function projectList() {
   const open = projects.filter(p => !finished(p)), done = projects.filter(finished);
   const groups = { open: ['진행 중', open], late: ['지연', open.filter(isLate)], done: ['완료', done], mine: ['내 담당', open.filter(p => p.owner === me.id)] };
   const tabs = `<div class="toolbar">${Object.entries(groups).map(([k, [label, items]]) => `<button class="btn" data-act="projectTab" data-v="${k}" aria-pressed="${projectTab === k}">${label} ${items.length}</button>`).join('')}</div>`;
-  const fold = projectTab === 'open' && done.length ? `<details class="pj-fold"><summary>완료한 과업 ${done.length}건</summary>${projectRows(done, '')}</details>` : '';
   // PC 는 탭과 자료 검색을 한 줄에 둔다(한 화면에 담으려고)
   const bar = isWide() && links ? `<div class="pj-tools">${tabs}<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="자료 검색: 제목이나 태그" aria-label="자료 검색"></div><div id="found">${found()}</div>` : tools + tabs;
-  return top + bar + `<section class="card field">${projectRows(groups[projectTab][1], '해당하는 과업이 없어요.')}${fold}</section>`;
+  return top + bar + `<section class="card field">${projectRows(groups[projectTab][1], '해당하는 과업이 없어요.')}</section>`;
 }
 
 function projectDetail(p) {
