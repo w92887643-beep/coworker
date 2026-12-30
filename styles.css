@@ -589,24 +589,51 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
 /* 결재 서식 인쇄·PDF. 화면에서는 보이지 않고, 인쇄할 때 이 문서만 A4 로 나간다 */
 :root { --paper: #fff; --ink: #000; --paper-line: #555; --paper-head: #f1f1f1; --stamp: #b3261e; }
 #print-doc { display: none; }
+.paper { background: var(--paper); color: var(--ink); line-height: 1.5; }
+.paper header { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-bottom: 16px; }
+.paper h1 { margin: 0; font-size: 1.75em; letter-spacing: 0.2em; white-space: nowrap; }
+.paper table { border-collapse: collapse; }
+.paper th, .paper td { border: 1px solid var(--paper-line); padding: 0.6em 0.7em; text-align: left; vertical-align: middle; }
+.paper th { background: var(--paper-head); font-weight: 600; text-align: center; }
+.paper .stamps th, .paper .stamps td { width: 5.5em; text-align: center; }
+.paper .stamps td { height: 4.5em; }
+.paper .stamps span { display: block; font-size: 0.75em; }
+.paper .stamps td.ok strong { color: var(--stamp); }
+.paper .sheet { width: 100%; table-layout: fixed; }
+.paper .sheet th { width: 7.5em; }
+.paper .sheet td { white-space: pre-wrap; overflow-wrap: anywhere; }
+.paper .sheet td.big { height: 18em; vertical-align: top; }
+.paper p { text-align: center; }
+.paper .pledge { margin: 3em 0 0; }
+.paper .written { margin: 2.5em 0 0; }
+.paper .org-name { margin: 0.8em 0 0; font-weight: 700; letter-spacing: 0.3em; }
+.paper.preview { padding: 16px; border: 1px solid var(--line); border-radius: 4px; font-size: 0.75rem; }
+.paper.preview .sheet td.big { height: 9em; }
+.paper.preview .pledge, .paper.preview .written { margin-top: 1.5em; }
+.doc-state { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.doc-open { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 @media print {
-  @page { size: A4; margin: 18mm 16mm; }
+  /* 여백을 0 으로 두어 브라우저가 붙이는 날짜·제목·주소 줄을 없앤다 */
+  @page { size: A4; margin: 0; }
   body.printing { background: var(--paper); }
   body.printing > :not(#print-doc) { display: none !important; }
-  body.printing #print-doc { display: block; color: var(--ink); font-size: 11pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  #print-doc header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12mm; margin-bottom: 6mm; }
-  #print-doc h1 { margin: 0; font-size: 22pt; letter-spacing: 0.2em; white-space: nowrap; }
-  #print-doc table { border-collapse: collapse; }
-  #print-doc th, #print-doc td { border: 1px solid var(--paper-line); padding: 2.5mm 3mm; text-align: left; vertical-align: top; }
-  #print-doc th { background: var(--paper-head); font-weight: 600; }
-  #print-doc .stamps th, #print-doc .stamps td { width: 26mm; text-align: center; }
-  #print-doc .stamps td { height: 18mm; vertical-align: middle; }
-  #print-doc .stamps span { display: block; font-size: 8pt; }
-  #print-doc .stamps td.ok strong { color: var(--stamp); }
-  #print-doc .sheet { width: 100%; table-layout: fixed; }
-  #print-doc .sheet th { width: 28mm; }
-  #print-doc .sheet td { white-space: pre-wrap; overflow-wrap: anywhere; }
-  #print-doc .sheet td.big { height: 70mm; }
-  #print-doc .pledge { margin-top: 14mm; text-align: center; }
-  #print-doc .org-name { margin-top: 8mm; text-align: center; font-weight: 700; letter-spacing: 0.3em; }
+  body.printing #print-doc { display: block; padding: 20mm 16mm; font-size: 11pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* PC: 결재 미리보기 칸은 넓게 */
+@media (min-width: 1101px) { .master > .detail.doc { width: 480px; position: static; } }
+
+/* PC 과업 목록: 화면 높이 안에 담고, 할 일 표는 그 안에서만 내린다 */
+@media (min-width: 1101px) {
+  main:has(> .filter + .master) { display: flex; flex-direction: column; box-sizing: border-box; height: calc(100vh - 56px); padding-bottom: 12px; }
+  main:has(> .filter + .master) > * { flex: none; }
+  .pj-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .pj-tools .toolbar { margin: 0; flex: none; }
+  .pj-tools input { flex: 1; min-width: 0; margin: 0; }
+  main:has(> .filter + .master) > section.card { max-height: 28vh; overflow-y: auto; margin: 0 0 8px; }
+  main:has(> .filter + .master) > .filter { margin-bottom: 8px; }
+  main > .filter + .master { flex: 1 1 0; min-height: 180px; align-items: stretch; margin: 0; }
+  main > .filter + .master > .card { min-height: 0; overflow: auto; margin: 0; }
+  main > .filter + .master > .detail { position: static; }
+  main > .filter + .master .table th { position: sticky; top: 0; z-index: 1; }
 }

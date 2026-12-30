@@ -440,14 +440,15 @@ Object.assign(views, {
   }
 });
 
-// 결재 한 건. 휴대폰 목록과 PC 상세 칸이 함께 쓴다
-const approvalItem = a => `<li><div class="grow">${esc(a.title)}${newTag('approvals', a.id)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
+// 결재 한 건(휴대폰 목록). 제목을 누르면 문서 모양으로 미리 본다
+const approvalItem = a => `<li><div class="grow"><button type="button" class="doc-open" data-act="preview" data-id="${a.id}">${esc(a.title)}</button>${newTag('approvals', a.id)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
           <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}${noApprover(a) ? `<span class="sub">승인할 사람(직급: ${approverRank(a.requester)})이 지정되지 않았어요. 관리자에게 알려 주세요.</span>` : ''}</div>
-          <button class="btn btn-quiet" data-act="printDoc" data-id="${a.id}">인쇄·PDF</button>
+          ${approvalButtons(a)}</li>`;
+const approvalButtons = a => `<button class="btn btn-quiet" data-act="printDoc" data-id="${a.id}">인쇄·PDF</button>
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
           ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
-          ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`;
+          ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}`;
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'] };
 // 기다리는 결재는 누구 차례인지 함께 보여 준다
@@ -470,6 +471,13 @@ function weekWork() {
 }
 const rpc = (name, body) => { needServer = true; loadSeq++; return api(`/rest/v1/rpc/${name}`, { method: 'POST', body }); };
 const approvalOf = el => approvals.find(a => a.id === +el.dataset.id);
+
+// PC 상세 칸: 인쇄할 때와 같은 문서를 그대로 보여 준다
+const approvalPreview = a => `<div class="doc-state">${approvalBadge(a)}${a.decided_by ? `<span class="sub">처리 ${esc(nameOf(a.decided_by))}</span>` : ''}</div>
+  <div class="paper preview">${printSheet(a)}</div>
+  ${a.file_path ? `<p class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></p>` : ''}
+  ${noApprover(a) ? `<p class="sub">승인할 사람(직급: ${approverRank(a.requester)})이 지정되지 않았어요. 관리자에게 알려 주세요.</p>` : ''}
+  <div class="dlg-actions">${approvalButtons(a)}</div>`;
 
 // 주소는 http, https 만 누를 수 있게 한다
 const webUrl = url => /^https?:\/\/\S+$/i.test(url);
@@ -598,6 +606,7 @@ function openDialog(title, ok, body, onSubmit) {
   $('#dlg-title').textContent = title;
   $('#dlg-ok').textContent = ok;
   $('#dlg-ok').disabled = false;
+  $('#dlg-ok').hidden = false;
   $('#dlg-body').innerHTML = body;
   $('#dlg-error').textContent = '';
   submit = onSubmit;
@@ -786,16 +795,16 @@ function printSheet(a) {
   return `<header><h1>${esc(title)}</h1>
       <table class="stamps"><tr><th>신청</th><th>${esc(rank)}</th></tr>
       <tr>${stamp(who.name ?? '', day(a.created_at))}${a.status === 'ok' ? stamp(nameOf(a.decided_by), day(a.decided_at), 'ok') : stamp(a.status === 'no' ? '반려' : '', a.status === 'no' ? day(a.decided_at) : '')}</tr></table></header>
-    <table class="sheet"><tr><th>문서번호</th><td>NV-${new Date(a.created_at).getFullYear()}-${a.id}</td><th>작성일</th><td>${esc(day(a.created_at))}</td></tr>
+    <table class="sheet"><tr><th>문서번호</th><td colspan="3">NV-${new Date(a.created_at).getFullYear()}-${a.id}</td></tr>
       <tr><th>성명</th><td>${esc(who.name ?? '')}</td><th>소속·직급</th><td>${esc([who.department, who.job_title].filter(Boolean).join(' · '))}</td></tr>
       ${rows.map(([label, value, cls]) => `<tr><th>${esc(label)}</th><td colspan="3" class="${cls ?? ''}">${esc(value)}</td></tr>`).join('')}</table>
-    <p class="pledge">${esc(form?.close ?? '위와 같이 제출합니다.')}</p><p class="org-name">NOVARIS</p>`;
+    <p class="pledge">${esc(form?.close ?? '위와 같이 제출합니다.')}</p><p class="written">작성일 ${new Date(a.created_at).getFullYear()}년 ${esc(day(a.created_at))}</p><p class="org-name">NOVARIS</p>`;
 }
 
 function printApproval(a) {
   let sheet = $('#print-doc');
   if (!sheet) {
-    document.body.insertAdjacentHTML('beforeend', '<div id="print-doc"></div>');
+    document.body.insertAdjacentHTML('beforeend', '<div id="print-doc" class="paper"></div>');
     sheet = $('#print-doc');
   }
   sheet.innerHTML = printSheet(a);
@@ -861,6 +870,13 @@ const actions = {
     if (leave) bindLeave(true);
   },
   printDoc: el => printApproval(approvalOf(el)),
+  preview(el) {
+    const a = approvalOf(el);
+    openDialog('미리보기', '', `<div class="paper preview">${printSheet(a)}</div>
+      <p class="dlg-actions"><button type="button" class="btn" id="previewPrint">인쇄·PDF</button></p>`);
+    $('#dlg-ok').hidden = true;
+    $('#previewPrint').onclick = () => printApproval(a);
+  },
   approve(el) {
     const a = approvalOf(el);
     openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p>${a.leave_from ? `<p class="sub">휴가 ${period(a.leave_from, a.leave_to)} · 승인하면 모두의 달력에 표시돼요.</p>` : ''}<div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
@@ -1563,7 +1579,9 @@ function projectList() {
   const groups = { open: ['진행 중', open], late: ['지연', open.filter(isLate)], done: ['완료', done], mine: ['내 담당', open.filter(p => p.owner === me.id)] };
   const tabs = `<div class="toolbar">${Object.entries(groups).map(([k, [label, items]]) => `<button class="btn" data-act="projectTab" data-v="${k}" aria-pressed="${projectTab === k}">${label} ${items.length}</button>`).join('')}</div>`;
   const fold = projectTab === 'open' && done.length ? `<details class="pj-fold"><summary>완료한 과업 ${done.length}건</summary>${projectRows(done, '')}</details>` : '';
-  return top + tools + `${tabs}<section class="card field">${projectRows(groups[projectTab][1], '해당하는 과업이 없어요.')}${fold}</section>`;
+  // PC 는 탭과 자료 검색을 한 줄에 둔다(한 화면에 담으려고)
+  const bar = isWide() && links ? `<div class="pj-tools">${tabs}<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="자료 검색: 제목이나 태그" aria-label="자료 검색"></div><div id="found">${found()}</div>` : tools + tabs;
+  return top + bar + `<section class="card field">${projectRows(groups[projectTab][1], '해당하는 과업이 없어요.')}${fold}</section>`;
 }
 
 function projectDetail(p) {
@@ -1964,7 +1982,7 @@ views.approval = () => {
   return head('결재', manager() || approver() ? '팀에서 올라온 요청입니다' : '내가 올린 요청입니다', '<button class="btn btn-primary" data-act="addApproval">결재 요청</button>') +
     `<div class="toolbar">${['wait', 'closed'].map(v => `<button class="btn" data-act="tab" data-v="${v}" aria-pressed="${tab === v}">${v === 'wait' ? '대기' : '처리됨'} ${approvals.filter(x => (x.status === 'wait') === (v === 'wait')).length}</button>`).join('')}</div>
     <div class="master"><section class="card"><h2>결재 목록 ${shown.length}</h2>${table('approvals', APPROVAL_COLS, shown, a, tab === 'wait' ? '기다리는 결재가 없어요.' : '처리한 결재가 없어요.')}</section>
-    ${a ? `<section class="card detail"><h2>내용</h2><ul class="rows">${approvalItem(a)}</ul></section>` : ''}</div>`;
+    ${a ? `<section class="card detail doc"><h2>미리보기</h2>${approvalPreview(a)}</section>` : ''}</div>`;
 };
 
 // ----- 홈 요약 줄 -----
