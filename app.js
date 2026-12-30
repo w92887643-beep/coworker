@@ -315,7 +315,7 @@ async function start() {
 }
 
 // quiet: 화면은 이미 그려 두었으니 자료가 달라졌을 때만 다시 그린다
-const snapshot = () => JSON.stringify([people, projects, tasks, secrets, approvals, notices, links, events, comments, daily, reads, loadError]);
+const snapshot = () => JSON.stringify([people, projects, tasks, secrets, approvals, notices, links, events, comments, daily, reads, resources, loadError]);
 async function reload(quiet) {
   const before = quiet === true && snapshot();
   try { await (loading = load()); loadError = ''; } catch (e) { loadError = explain(e); }
@@ -435,7 +435,7 @@ Object.assign(views, {
       <section class="card field"><ul class="rows">${shown.map(p => `<li data-find="${esc([p.name, p.department, p.job_title].join(' ').toLowerCase())}" ${matches(p) ? '' : 'hidden'}>
         ${wide ? `<a class="staff-pick" href="#admin/${p.id}" ${p === picked ? 'aria-current="true"' : ''}>${who(p)}</a>` : `${who(p)}<a class="btn" href="#admin/${p.id}">보기</a>`}</li>`).join('')}</ul>
         <p class="sub" id="none" ${shown.some(matches) ? 'hidden' : ''}>찾는 직원이 없어요.</p></section>
-        ${me.role === 'admin' ? `<section class="card field backup"><h2>백업</h2><p class="sub">${backupStatus()}</p><button class="btn" data-act="backup">백업 내려받기</button></section>` : ''}
+        ${me.role === 'admin' ? `<section class="card field backup"><h2>백업</h2><p class="sub">${backupStatus()}</p><button class="btn" data-act="backup">백업 내려받기</button> <button class="btn" data-act="restore">백업에서 되살리기</button></section>` : ''}
       ${wide ? `</div>${picked ? personView(picked, true) : ''}` : ''}</div>`;
   }
 });
@@ -1887,7 +1887,7 @@ wideQuery.addEventListener('change', () => { if (me?.active && !appBox.hidden) r
 // ---------- 백업 (관리자) ----------
 // 관리자가 볼 수 있는 표 전체와 올린 파일을 JSON 파일 하나로 내려받는다.
 // 로그인 비밀번호와 알림 등록 정보는 들어가지 않는다.
-const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments', 'daily_reports', 'notice_reads'];
+const BACKUP_TABLES = ['profiles', 'profile_private', 'projects', 'tasks', 'approvals', 'notices', 'links', 'events', 'comments', 'daily_reports', 'notice_reads', 'resources'];
 const BACKUP_KEY = 'company.lastBackup';
 
 function backupStatus() {
@@ -1908,7 +1908,7 @@ async function makeBackup() {
   const tables = {};
   for (const name of BACKUP_TABLES) {
     // 아직 만들지 않은 표는 건너뛴다. 그 밖의 오류는 백업 실패다
-    try { tables[name] = await selectAll(name, 'id.asc'); } catch (e) { if (e.status !== 404) throw e; }
+    try { tables[name] = await selectAll(name, name === 'notice_reads' ? 'notice_id.asc,user_id.asc' : 'id.asc'); } catch (e) { if (e.status !== 404) throw e; }
   }
   const files = {}, failed = [];
   for (const link of tables.links ?? []) {
@@ -1933,7 +1933,7 @@ function download(blob, name) {
 }
 
 actions.backup = () => openDialog('백업 내려받기', '내려받기',
-  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 보고, 공지, 일정, 댓글, 자료와 올린 파일·첨부가 파일 하나에 담겨요.</p>
+  `<p>직원 정보(사진·관리 메모 포함), 과업, 할 일, 결재, 보고, 공지, 일정, 장비·차량, 댓글, 자료와 올린 파일·첨부가 파일 하나에 담겨요.</p>
    <p class="sub">개인정보가 들어 있으니 다른 사람이 볼 수 없는 곳에 보관하세요. 로그인 비밀번호는 담기지 않아요.</p>`,
   async () => {
     const data = await makeBackup();
@@ -1942,6 +1942,63 @@ actions.backup = () => openDialog('백업 내려받기', '내려받기',
     localStorage.setItem(BACKUP_KEY, Date.now());
     return '백업 파일을 내려받았어요.';
   });
+
+// ---------- 되살리기 (관리자) ----------
+// 백업에는 있는데 지금 없는 것만 다시 넣는다. 고르면 먼저 몇 건인지 보여 준다.
+const RESTORE_NAMES = { projects: '과업', tasks: '할 일', approvals: '결재', daily_reports: '업무보고', notices: '공지', links: '자료', events: '일정', resources: '장비·차량', comments: '댓글·기록', profile_private: '관리 메모', notice_reads: '읽음 확인' };
+
+async function readBackup(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { data = null; }
+  if (data?.version !== 1 || !data.tables) throw new Error('NOVARIS 백업 파일이 아니에요.');
+  return data;
+}
+
+async function restoreRpc(data, dry) {
+  try { return await rpc('restore_missing', { p_data: data.tables, p_dry: dry }); }
+  catch (e) { throw e.status === 404 ? new Error('supabase/18_되살리기.sql 을 먼저 실행해 주세요.') : e; }
+}
+
+function restoreSummary({ added, skipped }) {
+  const list = Object.keys(RESTORE_NAMES).filter(t => added[t]).map(t => `<li>${RESTORE_NAMES[t]} ${added[t]}건</li>`).join('');
+  return (list ? `<p>되살아나는 것</p><ul>${list}</ul>` : '<p>되살릴 것이 없어요. 백업에 있는 것이 모두 남아 있어요.</p>')
+    + (skipped ? `<p class="sub">삭제된 직원의 것 등 ${skipped}건은 되살릴 수 없어요.</p>` : '');
+}
+
+actions.restore = () => {
+  openDialog('백업에서 되살리기', '되살리기',
+    `<p>백업에는 있는데 지금 없는 것만 다시 넣어요. 지금 있는 내용은 바뀌지 않아요.</p>
+     <p class="sub">직원 계정과 비밀번호는 백업에 없어 되살릴 수 없어요.</p>
+     <label class="field">백업 파일<input type="file" id="restoreFile" accept=".json,application/json"></label>
+     <div id="restorePreview"></div>`,
+    async () => {
+      const file = $('#restoreFile').files[0];
+      if (!file) throw new Error('백업 파일을 골라 주세요.');
+      const data = await readBackup(file);
+      const done = await restoreRpc(data, false);
+      let failed = 0;
+      for (const path of done.files) {
+        const saved = data.files?.[path.replace(/^files\//, '')] ?? data.files?.[path];
+        if (!saved) { failed++; continue; }
+        const bytes = Uint8Array.from(atob(saved), c => c.charCodeAt(0));
+        // 파일이 아직 남아 있으면 그대로 둔다
+        try { await storage('GET', `authenticated/${path}`); continue; } catch {}
+        try { await storage('POST', path, new Blob([bytes]), 'application/octet-stream'); } catch { failed++; }
+      }
+      const total = Object.values(done.added).reduce((sum, n) => sum + n, 0);
+      if (!total) return '되살릴 것이 없었어요.';
+      return failed ? `${total}건을 되살렸어요. 파일 ${failed}개는 확인해 주세요.` : `${total}건을 되살렸어요.`;
+    });
+  $('#restoreFile').onchange = async e => {
+    const box = $('#restorePreview'), file = e.target.files[0];
+    $('#dlg-error').textContent = '';
+    box.innerHTML = '';
+    if (!file) return;
+    box.innerHTML = '<p class="sub">확인하는 중…</p>';
+    try { box.innerHTML = restoreSummary(await restoreRpc(await readBackup(file), true)); }
+    catch (err) { box.innerHTML = ''; $('#dlg-error').textContent = explain(err); }
+  };
+};
 
 // ---------- 시작 ----------
 (async () => {
