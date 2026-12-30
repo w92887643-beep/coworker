@@ -555,3 +555,58 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
 @media (max-width: 767px) and (prefers-color-scheme: dark) {
   :root { --bg: #000000; --accent: #0a6cdc; --link: #4ba1ff; --head-bg: #16304f; --head-text: #b5d6ff; }
 }
+
+/* 휴대폰 과업 상세: 직원별 업무 상자와 지시 */
+@media (max-width: 767px) {
+  .member-title { display: flex; justify-content: space-between; align-items: center; margin: 16px 0 8px; }
+  .card.member { padding: 12px 16px; }
+  .card.member + .card.member { margin-top: 8px; }
+  .member-head { display: grid; gap: 8px; }
+  .member-name { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+  .member-state > div { display: flex; justify-content: space-between; gap: 8px; font-size: var(--text-sm); }
+  .member-state progress { width: 100%; }
+  .member-state .late { color: var(--danger); font-weight: 700; }
+  .member-state .ok { color: var(--success); }
+  .member .rows { margin-top: 8px; border-top: 0.5px solid var(--line); }
+  .rows li.order { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; }
+  .order-title { display: block; font-weight: 600; }
+  .order-due { font-size: var(--text-sm); text-align: right; }
+  .order-due.late { color: var(--danger); font-weight: 700; }
+  .order-acts { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 4px; }
+  .order.s-done .order-title { color: var(--text-muted); font-weight: 400; }
+  .order-note { color: var(--text); white-space: pre-wrap; }
+  .order-form { display: grid; gap: 8px; margin-top: 10px; }
+  .order-form label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .member-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
+  .member-pick label { min-width: 96px; }
+  .member-pick > select, .member-pick > input { flex: 1; min-width: 0; }
+  .member-pick input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 0 8px 0 0; accent-color: var(--accent); }
+  .pj-others { margin: 12px 0 16px; }
+}
+@media (max-width: 767px) { #main .head h1 { white-space: normal; word-break: keep-all; } }
+@media (max-width: 767px) { #main .head:has([data-act=editProject]) { flex-wrap: wrap; } #main .head:has([data-act=editProject]) > div:first-child { flex: 1 1 100%; } }
+
+/* 결재 서식 인쇄·PDF. 화면에서는 보이지 않고, 인쇄할 때 이 문서만 A4 로 나간다 */
+:root { --paper: #fff; --ink: #000; --paper-line: #555; --paper-head: #f1f1f1; --stamp: #b3261e; }
+#print-doc { display: none; }
+@media print {
+  @page { size: A4; margin: 18mm 16mm; }
+  body.printing { background: var(--paper); }
+  body.printing > :not(#print-doc) { display: none !important; }
+  body.printing #print-doc { display: block; color: var(--ink); font-size: 11pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #print-doc header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12mm; margin-bottom: 6mm; }
+  #print-doc h1 { margin: 0; font-size: 22pt; letter-spacing: 0.2em; white-space: nowrap; }
+  #print-doc table { border-collapse: collapse; }
+  #print-doc th, #print-doc td { border: 1px solid var(--paper-line); padding: 2.5mm 3mm; text-align: left; vertical-align: top; }
+  #print-doc th { background: var(--paper-head); font-weight: 600; }
+  #print-doc .stamps th, #print-doc .stamps td { width: 26mm; text-align: center; }
+  #print-doc .stamps td { height: 18mm; vertical-align: middle; }
+  #print-doc .stamps span { display: block; font-size: 8pt; }
+  #print-doc .stamps td.ok strong { color: var(--stamp); }
+  #print-doc .sheet { width: 100%; table-layout: fixed; }
+  #print-doc .sheet th { width: 28mm; }
+  #print-doc .sheet td { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #print-doc .sheet td.big { height: 70mm; }
+  #print-doc .pledge { margin-top: 14mm; text-align: center; }
+  #print-doc .org-name { margin-top: 8mm; text-align: center; font-weight: 700; letter-spacing: 0.3em; }
+}

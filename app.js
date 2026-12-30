@@ -339,7 +339,7 @@ const NEWS = {
   schedule: () => others(events, 'created_by').map(e => ['events', e.id, e.created_at]),
   projects: () => [
     ...others(tasks, 'created_by').filter(t => t.assignee === me.id).map(t => ['tasks', t.id, t.created_at]),
-    ...others(comments, 'author').filter(c => !c.auto).map(c => ['comments', c.id, c.created_at])],
+    ...others(comments, 'author').filter(c => !c.auto && c.task_id).map(c => ['comments', c.id, c.created_at])],
   report: () => manager() ? others(daily, 'author').map(r => ['daily_reports', r.id, r.created_at]) : [],
   approval: () => others(approvals, 'requester').filter(a => a.status === 'wait').map(a => ['approvals', a.id, a.created_at]),
 };
@@ -444,6 +444,7 @@ Object.assign(views, {
 const approvalItem = a => `<li><div class="grow">${esc(a.title)}${newTag('approvals', a.id)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
           <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}${noApprover(a) ? `<span class="sub">승인할 사람(직급: ${approverRank(a.requester)})이 지정되지 않았어요. 관리자에게 알려 주세요.</span>` : ''}</div>
+          <button class="btn btn-quiet" data-act="printDoc" data-id="${a.id}">인쇄·PDF</button>
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
           ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
           ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}</li>`;
@@ -681,6 +682,129 @@ function taskDialog(t, stage) {
   };
 }
 
+// ---------- 전자결재 서식: 휴가·지출·출장·구매, 인쇄·PDF ----------
+// 서식 칸은 요청 내용(body)에 '[칸 이름] 값' 줄로 담는다. 긴 글 칸(main)은 마지막에 둔다
+const projectChoices = () => ['공용', ...projects.filter(p => !p.archived).map(p => p.name)];
+const FORMS = {
+  휴가: { doc: '휴가신청서', main: '사유', close: '위와 같이 휴가를 신청합니다.', fields: [
+    ['휴가 종류', 'select', () => ['연차', '반차', '병가', '경조', '기타']],
+    ['업무 대행', 'text'],
+    ['비상 연락', 'text', null, () => me.phone ?? ''],
+  ], title: (v, d) => `${v['휴가 종류']}${d.leave_from ? ` ${period(d.leave_from, d.leave_to)}` : ''}` },
+  지출: { doc: '지출결의서', main: '내용', close: '위와 같이 지출을 결의합니다.', fields: [
+    ['과업', 'select', projectChoices],
+    ['지출일', 'date', null, () => today()],
+    ['구분', 'select', () => ['교통', '식대', '숙박', '자재', '기타']],
+    ['사용처', 'text'],
+    ['결제 방법', 'select', () => ['법인카드', '개인카드', '현금']],
+  ], title: v => `지출 · ${v['사용처'] || v['구분']}` },
+  출장: { doc: '출장신청서', main: '목적', close: '위와 같이 출장을 신청합니다.', fields: [
+    ['과업', 'select', projectChoices],
+    ['출장지', 'text', null, null, true],
+    ['시작일', 'date', null, () => today(), true],
+    ['끝나는 날', 'date', null, () => today(), true],
+    ['동행자', 'text'],
+    ['차량', 'select', () => ['없음', ...(resources ?? []).filter(r => r.kind === '차량').map(r => r.name), '자가용', '대중교통']],
+  ], title: v => `출장 · ${v['출장지']}` },
+  구매: { doc: '구매요청서', main: '사유', close: '위와 같이 구매를 요청합니다.', fields: [
+    ['품명', 'text', null, null, true],
+    ['규격', 'text'],
+    ['수량', 'number', null, () => '1', true],
+    ['필요일', 'date'],
+    ['과업', 'select', projectChoices],
+    ['참고', 'text'],
+  ], title: v => `구매 · ${v['품명']}` },
+};
+const KINDS = ['휴가', '지출', '출장', '구매', '검토'];
+
+function formInputs(kind, values = {}) {
+  return (FORMS[kind]?.fields ?? []).map(([label, type, choices, first, need], i) => {
+    const value = values[label] ?? first?.() ?? '';
+    if (type === 'select') {
+      const list = choices();
+      const all = value && !list.includes(value) ? [...list, value] : list;
+      return `<label class="field">${label}<select name="f${i}">${all.map(c => option(c, c, value)).join('')}</select></label>`;
+    }
+    return `<label class="field">${label}<input type="${type}" name="f${i}" value="${esc(value)}" maxlength="100" ${type === 'number' ? 'min="1"' : ''} ${need ? 'required' : ''}></label>`;
+  }).join('');
+}
+
+// 창에서 받은 값(d)을 제목과 내용으로 만든다
+function formResult(kind, d) {
+  const form = FORMS[kind];
+  if (!form) return { title: d.title.trim(), body: d.body };
+  const values = Object.fromEntries(form.fields.map(([label], i) => [label, (d[`f${i}`] ?? '').replace(/\s+/g, ' ').trim()]));
+  if (values['시작일'] && values['끝나는 날'] < values['시작일']) throw new Error('끝나는 날이 시작일보다 빨라요.');
+  const head = form.fields.filter(([label]) => values[label]).map(([label]) => `[${label}] ${values[label]}`);
+  return {
+    title: (d.title.trim() || form.title(values, d)).slice(0, 100),
+    body: [...head, `[${form.main}] ${d.body.trim()}`].join('\n').slice(0, 4000),
+  };
+}
+
+// 내용을 서식 칸으로 되돌린다. 서식 없이 쓴 예전 요청이면 null
+function parseForm(a) {
+  const form = FORMS[a.kind];
+  if (!form) return null;
+  const text = a.body.replace(/\r\n/g, '\n'), mark = `[${form.main}] `;
+  const at = text.startsWith(mark) ? 0 : text.indexOf(`\n${mark}`) + 1;
+  if (!at && !text.startsWith(mark)) return null;
+  const values = {};
+  for (const line of text.slice(0, at).split('\n')) {
+    const found = /^\[([^\]]+)\] (.*)$/.exec(line);
+    if (found) values[found[1]] = found[2];
+  }
+  return { values, main: text.slice(at + mark.length) };
+}
+
+// 종류를 고르면 칸이 바뀐다
+function bindForm(kind, values) {
+  const form = FORMS[kind];
+  $('#formFields').innerHTML = formInputs(kind, values);
+  const title = $('#dlg-body [name=title]');
+  title.required = !form;
+  title.placeholder = form ? '비우면 자동으로 적어요' : '';
+  $('#mainLabel').textContent = form?.main ?? '내용';
+}
+
+// ----- 인쇄·PDF: A4 한 장짜리 문서를 만들고 브라우저 인쇄 창을 연다 -----
+function printSheet(a) {
+  const who = people.find(p => p.id === a.requester) ?? {};
+  const day = time => time ? md(ymd(new Date(time))) : '';
+  const rank = approverRank(a.requester);
+  const stamp = (name, date, cls = '') => `<td class="${cls}"><strong>${esc(name)}</strong><span>${esc(date)}</span></td>`;
+  const parsed = parseForm(a), form = FORMS[a.kind];
+  const title = form?.doc ?? (a.kind === '업무보고' ? '주간 업무보고' : `${a.kind} 요청서`);
+  const rows = [
+    ['제목', a.title],
+    a.leave_from && ['기간', period(a.leave_from, a.leave_to)],
+    ...(parsed ? Object.entries(parsed.values) : []),
+    [parsed ? form.main : '내용', parsed ? parsed.main : a.body, 'big'],
+    a.file_path && ['첨부', a.file_name],
+    a.note && ['결재 의견', a.note],
+  ].filter(Boolean);
+  return `<header><h1>${esc(title)}</h1>
+      <table class="stamps"><tr><th>신청</th><th>${esc(rank)}</th></tr>
+      <tr>${stamp(who.name ?? '', day(a.created_at))}${a.status === 'ok' ? stamp(nameOf(a.decided_by), day(a.decided_at), 'ok') : stamp(a.status === 'no' ? '반려' : '', a.status === 'no' ? day(a.decided_at) : '')}</tr></table></header>
+    <table class="sheet"><tr><th>문서번호</th><td>NV-${new Date(a.created_at).getFullYear()}-${a.id}</td><th>작성일</th><td>${esc(day(a.created_at))}</td></tr>
+      <tr><th>성명</th><td>${esc(who.name ?? '')}</td><th>소속·직급</th><td>${esc([who.department, who.job_title].filter(Boolean).join(' · '))}</td></tr>
+      ${rows.map(([label, value, cls]) => `<tr><th>${esc(label)}</th><td colspan="3" class="${cls ?? ''}">${esc(value)}</td></tr>`).join('')}</table>
+    <p class="pledge">${esc(form?.close ?? '위와 같이 제출합니다.')}</p><p class="org-name">NOVARIS</p>`;
+}
+
+function printApproval(a) {
+  let sheet = $('#print-doc');
+  if (!sheet) {
+    document.body.insertAdjacentHTML('beforeend', '<div id="print-doc"></div>');
+    sheet = $('#print-doc');
+  }
+  sheet.innerHTML = printSheet(a);
+  document.body.classList.add('printing');
+  window.print();
+}
+addEventListener('afterprint', () => document.body.classList.remove('printing'));
+addEventListener('hashchange', () => document.body.classList.remove('printing'));
+
 // ---------- 버튼 동작 ----------
 // data-act 이름과 같은 함수를 부른다. 직원 동작은 actions-people.js, 백업은 backup.js 에서 더한다
 // 설명 칸은 08_과업상세.sql 을 적용한 뒤에만 보인다
@@ -704,33 +828,39 @@ const actions = {
   },
   addApproval() {
     openDialog('결재 요청', '요청하기', `<div class="group">
-      <label class="field">종류<select name="kind">${['휴가', '지출', '검토'].map(k => option(k, k)).join('')}</select></label>
-      ${events ? leaveFields() : ''}
-      ${required('제목', 'title', '', 100)}
-      <label class="field">내용<textarea name="body" maxlength="4000" required></textarea></label>${attachField('첨부')}</div>`,
+      <label class="field">종류<select name="kind">${KINDS.map(k => option(k, k)).join('')}</select></label>
+      ${events ? leaveFields() : ''}<div id="formFields"></div>
+      <label class="field">제목<input name="title" maxlength="100"></label>
+      <label class="field"><span id="mainLabel">내용</span><textarea name="body" maxlength="3500" required></textarea></label>${attachField('첨부')}</div>`,
       async d => {
-        const { leave_from, leave_to, ...body } = d;
-        if (events && d.kind === '휴가') { checkLeave(d); Object.assign(body, { leave_from, leave_to }); }
-        notify('approval', (await withAttachment(file => write('POST', 'approvals', { ...body, ...(file && { file_path: file.path, file_name: file.name }) }))).id);
+        if (events && d.kind === '휴가') checkLeave(d);
+        const row = { kind: d.kind, ...formResult(d.kind, d), ...(events && d.kind === '휴가' && { leave_from: d.leave_from, leave_to: d.leave_to }) };
+        if (!row.title) throw new Error('제목을 적어 주세요.');
+        try {
+          notify('approval', (await withAttachment(file => write('POST', 'approvals', { ...row, ...(file && { file_path: file.path, file_name: file.name }) }))).id);
+        } catch (e) { throw e.code === '23514' ? new Error('supabase/19_서식.sql 을 먼저 실행해 주세요.') : e; }
       });
     const kind = $('#dlg-body [name=kind]');
-    kind.onchange = () => bindLeave(kind.value === '휴가');
+    kind.onchange = () => { bindLeave(kind.value === '휴가'); bindForm(kind.value); };
     kind.onchange();
   },
   resubmit(el) {
-    const a = approvalOf(el), leave = !!events && a.kind === '휴가';
-    openDialog('다시 올리기', '올리기', `<p class="sub">반려 이유: ${esc(a.note)}</p><div class="group">${leave ? leaveFields(a) : ''}${required('제목', 'title', a.title, 100)}
-      <label class="field">내용<textarea name="body" maxlength="4000" required>${esc(a.body)}</textarea></label>${attachField(a.file_path ? '첨부 바꾸기' : '첨부')}</div>`,
+    const a = approvalOf(el), leave = !!events && a.kind === '휴가', parsed = parseForm(a);
+    openDialog('다시 올리기', '올리기', `<p class="sub">반려 이유: ${esc(a.note)}</p><div class="group">${leave ? leaveFields(a) : ''}
+      ${parsed ? formInputs(a.kind, parsed.values) : ''}${required('제목', 'title', a.title, 100)}
+      <label class="field">${parsed ? FORMS[a.kind].main : '내용'}<textarea name="body" maxlength="${parsed ? 3500 : 4000}" required>${esc(parsed ? parsed.main : a.body)}</textarea></label>${attachField(a.file_path ? '첨부 바꾸기' : '첨부')}</div>`,
       async d => {
         if (leave) checkLeave(d);
+        const { title, body } = parsed ? formResult(a.kind, d) : d;
         notify('approval', await withAttachment(async file => {
-          const id = await rpc('resubmit_approval', { p_id: a.id, p_title: d.title, p_body: d.body, ...(leave ? { p_from: d.leave_from, p_to: d.leave_to } : {}), ...(file && { p_path: file.path, p_name: file.name }) });
+          const id = await rpc('resubmit_approval', { p_id: a.id, p_title: title, p_body: body, ...(leave ? { p_from: d.leave_from, p_to: d.leave_to } : {}), ...(file && { p_path: file.path, p_name: file.name }) });
           if (file) await removeAttachment(a.file_path);
           return id;
         }));
       });
     if (leave) bindLeave(true);
   },
+  printDoc: el => printApproval(approvalOf(el)),
   approve(el) {
     const a = approvalOf(el);
     openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p>${a.leave_from ? `<p class="sub">휴가 ${period(a.leave_from, a.leave_to)} · 승인하면 모두의 달력에 표시돼요.</p>` : ''}<div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
@@ -1115,18 +1245,18 @@ function checkLeave(d) {
   if ((Date.parse(d.leave_to) - Date.parse(d.leave_from)) / 864e5 > 365) throw new Error('휴가는 1년 안으로 적어 주세요.');
 }
 
-// ---------- 과업: 목록, 상세, 댓글·진행 기록 ----------
-// comments 가 null 이면 supabase/08_과업상세.sql 을 아직 적용하지 않은 것이다. 그때는 설명과 기록을 숨긴다
+// ---------- 과업: 목록, 상세, 업무 지시 ----------
+// comments 가 null 이면 supabase/08_과업상세.sql 을 아직 적용하지 않은 것이다. 그때는 설명과 지시를 숨긴다
+// 진행 기록은 화면에 보여 주지 않는다. 서버에는 남고, 할 일에 단 지시만 보여 준다
 const projectIdInHash = () => page() === 'projects' ? +location.hash.split('/')[1] || 0 : 0;
 const currentProject = () => projects.find(p => p.id === projectIdInHash());
 const when = time => { const d = new Date(time); return `${md(ymd(d))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const talkCount = taskId => (comments ?? []).filter(c => c.task_id === taskId && !c.auto).length;
 
-function commentRow(c, withTask) {
-  const task = withTask && !c.auto && tasks.find(t => t.id === c.task_id);
-  const meta = [c.author ? nameOf(c.author) : '', when(c.created_at), task && `할 일: ${task.title}`].filter(Boolean).join(' · ');
-  const remove = manager() || (!c.auto && c.author === me.id);
-  return `<li><div class="grow"><span class="${c.auto ? 'sub' : 'pre'}">${esc(c.body)}</span>${c.auto ? '' : newTag('comments', c.id)}<span class="sub">${esc(meta)}</span></div>
+function commentRow(c) {
+  const meta = [c.author ? nameOf(c.author) : '', when(c.created_at)].filter(Boolean).join(' · ');
+  const remove = manager() || c.author === me.id;
+  return `<li><div class="grow"><span class="pre">${esc(c.body)}</span>${newTag('comments', c.id)}<span class="sub">${esc(meta)}</span></div>
     ${remove ? `<button class="btn btn-quiet" type="button" data-act="removeComment" data-id="${c.id}" aria-label="${esc(c.body.slice(0, 30))} 삭제">삭제</button>` : ''}</li>`;
 }
 
@@ -1164,13 +1294,14 @@ function stageCards(p, own) {
   const moves = (manager() || owns(p)) && !p.archived ? `<div class="dlg-actions">${now ? `<button class="btn" data-act="moveStage" data-id="${p.id}" data-v="-1">이전 단계로</button>` : ''}
     ${now < names.length ? `<button class="btn btn-primary" data-act="moveStage" data-id="${p.id}" data-v="1">${now === names.length - 1 ? '과업 완료' : '다음 단계로'}</button>` : ''}</div>` : '';
   if (isWide()) return wideDetail(p, own, { names, now, add, card, other, moves });
+  const stages = `<div class="grid stage-grid">${names.map((n, i) => { const rows = tasksIn(p, n); return card(`${i + 1}. ${esc(n)} ${rows.filter(t => t.status === 'done').length} / ${rows.length}`, rows, add(n), i === now ? 'current' : ''); }).join('')}
+      ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`;
   return `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}</div>
       ${progressBar(p)}<ol class="stages">${names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓ ' : ''}${esc(n)}</li>`).join('')}</ol>${moves}</section>
-    <div class="grid stage-grid">${names.map((n, i) => { const rows = tasksIn(p, n); return card(`${i + 1}. ${esc(n)} ${rows.filter(t => t.status === 'done').length} / ${rows.length}`, rows, add(n), i === now ? 'current' : ''); }).join('')}
-      ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`;
+    ${staffSection(p)}${fold(p, '단계별로 보기', stages)}`;
 }
 
-// ----- PC: 번호가 붙은 단계 줄, 그 아래 직원별 업무와 지시 (17_참여자.sql) -----
+// ----- 직원별 업무와 지시 (17_참여자.sql). PC 는 번호가 붙은 단계 줄을 쓴다 -----
 const lateDays = t => t.status === 'done' ? 0 : Math.max(0, Math.round((Date.parse(today()) - Date.parse(t.due)) / 864e5));
 const doneLast = (a, b) => (a.status === 'done') - (b.status === 'done') || a.due.localeCompare(b.due) || a.id - b.id;
 const membersReady = () => !!projects.length && projects[0].members !== undefined;
@@ -1214,24 +1345,29 @@ function memberCard(p, who) {
     <div class="member-head"><button type="button" class="member-name" data-act="member" data-v="${key}" aria-expanded="${open}"><strong>${esc(who.name)}</strong>${role ? `<span class="sub">${esc(role)}</span>` : ''}</button>
       <div class="member-state"><div><span class="${cls}">${esc(state)}</span><span>${done} / ${rows.length} 완료</span></div><progress max="${rows.length || 1}" value="${done}" aria-label="${esc(who.name)} 진행"></progress></div>
       ${can ? `<button class="btn" data-act="order" data-v="${key}" aria-expanded="${ordering === key}">${boss ? '업무 지시' : '할 일 추가'}</button>` : '<span></span>'}</div>
+    ${isWide() ? '' : form}
     ${open && rows.length ? `<ul class="rows">${rows.map(orderRow).join('')}</ul>` : ''}
-    ${form}</section>`;
+    ${isWide() ? form : ''}</section>`;
 }
+
+function staffSection(p) {
+  const who = membersOf(p);
+  const invite = manager() && !p.archived ? `<button class="btn" data-act="members" data-id="${p.id}">참여자 설정</button>` : '';
+  return `<div class="member-title"><h2>직원별 업무</h2>${invite}</div>
+    ${who.length ? who.map(x => memberCard(p, x)).join('') : '<p class="sunken">참여자가 없어요. 참여자 설정에서 골라 주세요.</p>'}`;
+}
+const fold = (p, title, body) => `<details class="pj-others" data-more="all-${p.id}" ${opened.has(`all-${p.id}`) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
 
 function wideDetail(p, own, { names, now, add, card, other, moves }) {
   const count = rows => `${rows.filter(t => t.status === 'done').length} / ${rows.length}`;
   const steps = names.map((n, i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}">${i < now ? '✓' : i + 1} ${esc(n)}${i === now ? `<span>지금 · ${count(tasksIn(p, n))}</span>` : ''}</li>`).join('');
   const top = names.length ? `<section class="card field"><div class="cal-head"><h2>${esc(stageName(p))}${now < names.length ? ' 단계' : ''} · ${progressOf(p)}%</h2>${isLate(p) ? '<span class="badge b-check">지연</span>' : ''}${dueBadge(p)}</div>
       <ol class="stages steps">${steps}</ol>${moves}</section>` : '';
-  const who = membersOf(p);
-  const invite = manager() && !p.archived ? `<button class="btn" data-act="members" data-id="${p.id}">참여자 설정</button>` : '';
   const all = names.length
     ? `<div class="grid stage-grid">${names.map((n, i) => card(`${i + 1}. ${esc(n)} ${count(tasksIn(p, n))}`, tasksIn(p, n), add(n), i === now ? 'current' : '')).join('')}
       ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`
     : `<section class="card field"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`;
-  return `${top}<div class="member-title"><h2>직원별 업무</h2>${invite}</div>
-    ${who.length ? who.map(x => memberCard(p, x)).join('') : '<p class="sunken">참여자가 없어요. 참여자 설정에서 골라 주세요.</p>'}
-    <details class="pj-others" data-more="all-${p.id}" ${opened.has(`all-${p.id}`) ? 'open' : ''}><summary>${names.length ? '단계별로 보기' : '할 일 전체 보기'}</summary>${all}</details>`;
+  return `${top}${staffSection(p)}${fold(p, names.length ? '단계별로 보기' : '할 일 전체 보기', all)}`;
 }
 
 const DUTIES = ['총괄', '자료수집', '현장조사', '사진 정리', '도면 작성', '보고서 작성', '검토', '납품'];
@@ -1345,7 +1481,7 @@ function copyDialog(p) {
   const moved = (day, start) => ymd(new Date(Date.parse(start) + Date.parse(day) - Date.parse(base)));
   openDialog('과업 복사', '만들기', `<div class="group">${required('새 과업 이름', 'name', `${p.name} (복사)`.slice(0, 100), 100)}
     <label class="field">시작일<input type="date" name="starts_on" value="${today()}" required></label></div>
-    <p class="sub">단계와 할 일 ${own.length}건을 예정 상태로 복사해요. 마감일은 새 시작일에 맞춰 옮기고, 자료와 진행 기록은 복사하지 않아요.</p>`,
+    <p class="sub">단계와 할 일 ${own.length}건을 예정 상태로 복사해요. 마감일은 새 시작일에 맞춰 옮기고, 자료와 지시 내용은 복사하지 않아요.</p>`,
     async d => {
       const body = { name: d.name.trim(), description: p.description };
       if (p.description === undefined) delete body.description;
@@ -1363,7 +1499,7 @@ function removeProjectDialog(p) {
   const count = items => (items ?? []).filter(x => x.project_id === p.id).length;
   const files = (links ?? []).filter(l => l.project_id === p.id && l.path);
   openDialog('과업을 삭제할까요?', '삭제하기', `<p>'${esc(p.name)}' 과업을 지워요.</p>
-    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 진행 기록 ${count(comments)}건이 함께 지워지고 되돌릴 수 없어요.</p>`,
+    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 지시·기록 ${count(comments)}건이 함께 지워지고 되돌릴 수 없어요.</p>`,
     async () => {
       try { await rpc('delete_project', { p_id: p.id }); }
       catch (e) { throw e.status === 404 ? new Error('supabase/13_과업삭제.sql 을 먼저 실행해 주세요.') : e; }
@@ -1418,7 +1554,7 @@ const projectRows = (items, empty) => items.length
 
 function projectList() {
   const add = manager() ? '<button class="btn btn-primary" data-act="addProject">과업 등록</button>' : '';
-  const top = head('과업', '<span class="desc">과업을 열면 할 일, 자료, 진행 기록을 볼 수 있어요</span>', projects.length ? add : '');
+  const top = head('과업', '<span class="desc">과업을 열면 할 일과 자료를 볼 수 있어요</span>', projects.length ? add : '');
   if (!projects.length) return top + `<div class="state"><h2>등록된 과업이 없어요</h2><p>${manager() ? '과업을 먼저 만들면 할 일을 넣을 수 있어요.' : '팀장이나 관리자가 과업을 만들면 여기에 보여요.'}</p>${add}</div>`;
   const tools = links
     ? `<label class="field">자료 검색<input type="search" id="linkSearch" value="${esc(linkSearch)}" placeholder="제목이나 태그"></label><div id="found">${found()}</div>`
@@ -1433,7 +1569,6 @@ function projectList() {
 function projectDetail(p) {
   const own = tasks.filter(t => t.project_id === p.id);
   const files = links?.filter(l => l.project_id === p.id);
-  const log = comments?.filter(c => c.project_id === p.id);
   const staged = stagesOf(p).length;
   const about = [p.client && `발주처 ${p.client}`, (p.starts_on || p.ends_on) && `기간 ${p.starts_on ? md(p.starts_on) : ''} ~ ${p.ends_on ? md(p.ends_on) : ''}`, p.owner && `책임자 ${nameOf(p.owner)}`, dueText(p)].filter(Boolean).join(' · ');
   return `<p><a href="#projects">과업 목록으로</a></p>
@@ -1445,11 +1580,7 @@ function projectDetail(p) {
       ${staged || isWide() ? '' : `<section class="card"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`}
       ${files ? `<section class="card"><div class="cal-head"><h2>자료 ${files.length}</h2><button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button></div>${list(files.map(l => linkRow(l)), '등록한 자료가 없어요.')}</section>` : ''}
     </div>
-    ${log ? `${isWide() ? `<details class="pj-others" data-more="log-${p.id}" ${opened.has(`log-${p.id}`) ? 'open' : ''}><summary>진행 기록 ${log.length}건</summary>` : ''}<section class="card field"><h2>진행 기록</h2>
-      <label class="field">새 기록<textarea id="comment" maxlength="1000" placeholder="진행 상황이나 의견">${esc(draft.comment[p.id] ?? '')}</textarea></label>
-      <div class="dlg-actions"><button class="btn btn-primary" data-act="addComment" data-id="${p.id}">남기기</button></div>
-      ${list(log.map(c => commentRow(c, true)), '아직 기록이 없어요.')}</section>${isWide() ? '</details>' : ''}`
-    : me.role === 'admin' ? '<p class="sunken field">설명, 댓글, 진행 기록을 쓰려면 supabase/08_과업상세.sql 을 먼저 실행해 주세요.</p>' : ''}`;
+    ${!comments && me.role === 'admin' ? '<p class="sunken field">설명과 업무 지시를 쓰려면 supabase/08_과업상세.sql 을 먼저 실행해 주세요.</p>' : ''}`;
 }
 
 views.projects = () => {
@@ -1459,9 +1590,9 @@ views.projects = () => {
 
 // 할 일 하나의 댓글 창
 function talkDialog(task) {
-  const thread = comments.filter(c => c.task_id === task.id).reverse();
+  const thread = comments.filter(c => c.task_id === task.id && !c.auto).reverse();
   openDialog('일반 지시', '보내기', `<p>${esc(task.title)}</p>
-    <div class="group thread">${list(thread.map(c => commentRow(c, false)), '아직 지시가 없어요.')}</div>
+    <div class="group thread">${list(thread.map(commentRow), '아직 지시가 없어요.')}</div>
     <div class="group"><label class="field">지시 내용·답글<textarea name="body" maxlength="1000" required></textarea></label></div>`,
     async d => { await addComment({ project_id: task.project_id, task_id: task.id, body: d.body }); return '보냈어요.'; });
 }
@@ -1470,7 +1601,7 @@ async function addComment(body) {
   notify('comment', (await write('POST', 'comments', { ...body, body: body.body.trim() })).id);
 }
 function removeCommentDialog(c) {
-  openDialog('기록을 삭제할까요?', '삭제하기', `<p class="pre">${esc(c.body)}</p><p class="sub">지우면 되돌릴 수 없어요.</p>`, () => write('DELETE', 'comments', undefined, c.id));
+  openDialog('지시를 삭제할까요?', '삭제하기', `<p class="pre">${esc(c.body)}</p><p class="sub">지우면 되돌릴 수 없어요.</p>`, () => write('DELETE', 'comments', undefined, c.id));
 }
 
 Object.assign(actions, {
@@ -1495,20 +1626,10 @@ Object.assign(actions, {
     $('.order-form input[name=title]')?.focus();
   },
   talk: el => talkDialog(tasks.find(t => t.id === +el.dataset.id)),
-  async addComment(el) {
-    const id = +el.dataset.id;
-    el.disabled = true;
-    try {
-      await addComment({ project_id: id, body: draft.comment[id] ?? '' });
-      delete draft.comment[id];
-    } catch (e) { toast(explain(e)); }
-    await refreshView();
-  },
   removeComment: el => removeCommentDialog(comments.find(c => c.id === +el.dataset.id)),
 });
 main.addEventListener('submit', e => { if (e.target.matches('.order-form')) { e.preventDefault(); sendOrder(e.target); } });
 main.addEventListener('input', e => { const key = e.target.form?.dataset.key; if (key) (draft.order[key] ??= {})[e.target.name] = e.target.value; });
-main.addEventListener('input', e => { if (e.target.id === 'comment') draft.comment[projectIdInHash()] = e.target.value; });
 // 댓글 창 안의 삭제 버튼(창은 main 밖에 있다)
 dialog.addEventListener('click', e => {
   const el = e.target.closest('[data-act=removeComment]');
@@ -1774,7 +1895,7 @@ function searchResults() {
     ...tasks.filter(t => has(t.title)).map(t => item('할 일', t.title, `${projectOf(t.project_id)} · ${md(t.due)} · ${nameOf(t.assignee)}`, `#projects/${t.project_id}`)),
     ...(links ?? []).filter(l => has(l.title, l.tags, l.file_name)).map(l => linkRow(l, true)),
     ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body), '#notices')),
-    ...(comments ?? []).filter(c => !c.auto && has(c.body)).map(c => item('댓글', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
+    ...(comments ?? []).filter(c => !c.auto && c.task_id && has(c.body)).map(c => item('지시', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
     ...(approvals ?? []).filter(a => has(a.title, a.body, a.file_name)).map(a => item(a.week ? '주간 보고' : '결재', a.title, `${nameOf(a.requester)} · ${short(a.body)}`, '#approval')),
     ...(daily ?? []).filter(r => has(r.body)).map(r => item('일일 보고', `${md(r.day)} ${nameOf(r.author)}`, short(r.body), '#report')),
     ...(events ?? []).filter(e => has(e.title)).map(e => item('일정', e.title, md(e.start_date), '#schedule')),
