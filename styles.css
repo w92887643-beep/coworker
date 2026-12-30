@@ -637,3 +637,25 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: blur(3px); }
   main > .filter + .master > .detail { position: static; }
   main > .filter + .master .table th { position: sticky; top: 0; z-index: 1; }
 }
+
+/* 과업 목록: 이름은 밑줄 없는 진한 글자, 올리면 강조색 */
+.rows li.pj-row .pj-name a { color: var(--text); text-decoration: none; font-size: var(--text-lg); font-weight: 700; letter-spacing: -0.01em; }
+.rows li.pj-row .pj-name a:hover, .rows li.pj-row .pj-name a:focus-visible { color: var(--accent); }
+.pj-row .pj-name .sub { margin-top: 2px; font-size: var(--text-xs); }
+.rows li.pj-row.pj-head { font-weight: 600; letter-spacing: 0.02em; }
+.pj-row .pj-stage { font-size: var(--text-sm); font-weight: 600; }
+.pj-row .pj-next > span:first-child { font-weight: 600; }
+.pj-fold .rows li.pj-head { display: none; }
+.detail .info a { color: var(--text); text-decoration: none; font-weight: 600; }
+.detail .info a:hover { color: var(--accent); }
+
+/* 공지 게시판: 제목 목록과 상세 화면 */
+a.notice-pick { color: var(--text); text-decoration: none; font-weight: 600; }
+a.notice-pick:hover { color: var(--accent); }
+.notice-meta { flex: none; text-align: right; }
+.notice-view h1 { margin: 8px 0 4px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+.notice-view .notice-body { margin: 16px 0; padding-top: 16px; border-top: 0.5px solid var(--line); min-height: 160px; line-height: 1.7; overflow-wrap: anywhere; }
+@media (max-width: 767px) { .rows li.notice-row { flex-wrap: wrap; } .notice-meta { flex-basis: 100%; text-align: left; } }
+.notice-view > .badge { align-self: flex-start; width: max-content; }
+.rows li.notice-row > .badge { align-self: center; margin-top: 0; }
+.card.notice-view { padding-top: 16px; }

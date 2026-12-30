@@ -896,7 +896,7 @@ const actions = {
   },
   removeNotice(el) {
     const n = notices.find(x => x.id === +el.dataset.id);
-    openDialog('공지를 삭제할까요?', '삭제하기', `<p>'${esc(n.title)}' 공지가 지워지고 되돌릴 수 없어요.</p>`, () => write('DELETE', 'notices', undefined, n.id));
+    openDialog('공지를 삭제할까요?', '삭제하기', `<p>'${esc(n.title)}' 공지가 지워지고 되돌릴 수 없어요.</p>`, async () => { await write('DELETE', 'notices', undefined, n.id); location.hash = 'notices'; });
   },
   tab: el => { tab = el.dataset.v; render(); },
   addTask: el => taskDialog(undefined, el.dataset.stage),
@@ -1820,20 +1820,27 @@ actions.attachment = async el => {
 // reads 가 null 이면 supabase/10_편의.sql 을 아직 적용하지 않은 것이다
 const readBy = (notice, user) => reads.some(r => r.notice_id === notice.id && r.user_id === user);
 
-function noticeRow(n, bare) {
-  let state = '', buttons = '';
-  if (reads) {
-    state = readBy(n, me.id) || n.created_by === me.id ? '' : `<button class="btn btn-quiet" data-act="readNotice" data-id="${n.id}" aria-label="${esc(n.title)} 확인">확인</button>`;
-    if (manager()) {
-      const target = people.filter(p => p.active && p.id !== n.created_by);
-      const unread = target.filter(p => !readBy(n, p.id));
-      if (target.length) state += `<span class="sub">읽음 ${target.length - unread.length} / ${target.length}${unread.length ? ` · 안 읽음: ${esc(unread.map(p => p.name).join(', '))}` : ''}</span>`;
-      buttons = `<button class="btn btn-quiet" data-act="editNotice" data-id="${n.id}" aria-label="${esc(n.title)} 수정">수정</button>`;
-    }
+// 확인 단추와 읽음 현황, 관리 단추
+const confirmButton = n => reads && !readBy(n, me.id) && n.created_by !== me.id ? `<button class="btn btn-quiet" data-act="readNotice" data-id="${n.id}" aria-label="${esc(n.title)} 확인">확인</button>` : '';
+const noticeWho = n => [n.created_by && nameOf(n.created_by), md(ymd(new Date(n.created_at)))].filter(Boolean).join(' · ');
+
+// 홈의 공지 한 줄: 제목만 보여 주고, 누르면 상세 화면으로 간다
+const noticeRow = n => `<li><div class="grow"><a class="notice-pick" href="#notices/${n.id}">${esc(n.title)}</a>${newTag('notices', n.id)}<span class="sub">${esc(noticeWho(n))}</span></div>${confirmButton(n)}</li>`;
+
+function noticeDetail(n) {
+  let status = '';
+  if (reads && manager()) {
+    const target = people.filter(p => p.active && p.id !== n.created_by);
+    const unread = target.filter(p => !readBy(n, p.id));
+    if (target.length) status = `<p class="sub">읽음 ${target.length - unread.length} / ${target.length}${unread.length ? ` · 안 읽음: ${esc(unread.map(p => p.name).join(', '))}` : ''}</p>`;
   }
-  if (manager()) buttons += `<button class="btn btn-quiet" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>`;
-  // bare: 게시판처럼 제목이 바로 위에 있을 때는 되풀이하지 않는다
-  return `<li><div class="grow">${bare ? '' : `${esc(n.title)}${newTag('notices', n.id)}`}${n.body ? `<span class="sub pre">${esc(n.body)}</span>` : ''}${bare ? (n.body ? '' : '<span class="sub">내용이 없어요.</span>') : `<span class="sub">${esc([n.created_by && nameOf(n.created_by), md(ymd(new Date(n.created_at)))].filter(Boolean).join(' · '))}</span>`}</div>${buttons}${state ? `<div class="wide">${state}</div>` : ''}</li>`;
+  const buttons = confirmButton(n)
+    + (reads && manager() ? `<button class="btn" data-act="editNotice" data-id="${n.id}" aria-label="${esc(n.title)} 수정">수정</button>` : '')
+    + (manager() ? `<button class="btn btn-danger" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>` : '');
+  return `<div class="reading"><p><a href="#notices">공지 목록으로</a></p>
+    <article class="card field notice-view">${noticeBadge(n)}<h1>${esc(n.title)}${newTag('notices', n.id)}</h1><p class="sub">${esc(noticeWho(n))}</p>
+      <div class="notice-body pre">${n.body ? esc(n.body) : '<span class="sub">내용이 없어요.</span>'}</div>
+      ${status}${buttons ? `<div class="dlg-actions">${buttons}</div>` : ''}</article></div>`;
 }
 
 // ----- 게시판 -----
@@ -1841,7 +1848,8 @@ const NOTICE_KINDS = ['일반', '안전', '행사'];
 const KIND_BADGE = { 일반: 'b-doing', 안전: 'b-check', 행사: 'b-done' };
 // 15_공지게시판.sql 적용 전에는 분류·중요 칸이 없다. 공지가 하나도 없으면 알 수 없어 적용한 것으로 본다
 const boardReady = () => !notices?.length || notices[0].category !== undefined;
-let noticeKind = '', noticeOpen = null;
+let noticeKind = '';
+const noticeIdInHash = () => +location.hash.split('/')[1] || 0;
 
 const noticeBadge = n => n.pinned ? '<span class="badge b-fail">중요</span>' : n.category ? `<span class="badge ${KIND_BADGE[n.category]}">${n.category}</span>` : '';
 function readState(n) {
@@ -1853,25 +1861,23 @@ function readState(n) {
 
 views.notices = () => {
   if (!notices) return head('공지', '', '') + '<p class="sunken">공지를 쓰려면 supabase/04_2단계.sql 을 먼저 실행해 주세요.</p>';
+  const picked = notices.find(n => n.id === noticeIdInHash());
+  if (picked) return noticeDetail(picked);
   const ready = boardReady();
   const shown = newestFirst(notices).filter(n => !noticeKind || n.category === noticeKind).sort((a, b) => !!b.pinned - !!a.pinned);
-  // PC 는 아래 칸에 본문을 보여 주므로 처음부터 하나를 골라 둔다
-  const open = shown.find(n => n.id === noticeOpen) ?? (isWide() && noticeOpen !== 0 ? shown[0] : null);
   const tabs = ready ? `<div class="toolbar">${['', ...NOTICE_KINDS].map(k => `<button class="btn" data-act="noticeKind" data-v="${k}" aria-pressed="${noticeKind === k}">${k || '전체'}</button>`).join('')}</div>` : '';
-  const row = n => `<li class="notice-row ${n.pinned ? 'pinned' : ''}">${noticeBadge(n)}<button class="notice-pick grow" data-act="openNotice" data-id="${n.id}" aria-expanded="${open === n}">${esc(n.title)}${newTag('notices', n.id)}
-      <span class="sub">${esc([n.created_by && nameOf(n.created_by), md(ymd(new Date(n.created_at))), readState(n)].filter(Boolean).join(' · '))}</span></button>
-    ${open === n && !isWide() ? `<ul class="rows wide">${noticeRow(n, true)}</ul>` : ''}</li>`;
-  return head('공지', '<span class="desc">팀에 알리는 글을 모아 둡니다</span>', manager() ? '<button class="btn btn-primary" data-act="addNotice">공지 쓰기</button>' : '') + tabs +
+  const row = n => `<li class="notice-row ${n.pinned ? 'pinned' : ''}">${noticeBadge(n)}<a class="notice-pick grow" href="#notices/${n.id}">${esc(n.title)}${newTag('notices', n.id)}</a>
+    <span class="sub notice-meta">${esc([noticeWho(n), readState(n)].filter(Boolean).join(' · '))}</span></li>`;
+  return head('공지', '<span class="desc">제목을 누르면 내용을 볼 수 있어요</span>', manager() ? '<button class="btn btn-primary" data-act="addNotice">공지 쓰기</button>' : '') + tabs +
     (!ready && me.role === 'admin' ? '<p class="sunken">분류와 중요 표시를 쓰려면 supabase/15_공지게시판.sql 을 먼저 실행해 주세요.</p>' : '') +
-    `<section class="card field"><ul class="rows">${shown.length ? shown.map(row).join('') : '<li class="sub">공지가 없어요.</li>'}</ul></section>
-    ${open && isWide() ? `<section class="card field"><h2>${esc(open.title)}</h2>${list([noticeRow(open, true)], '')}</section>` : ''}`;
+    `<section class="card field"><ul class="rows">${shown.length ? shown.map(row).join('') : '<li class="sub">공지가 없어요.</li>'}</ul></section>`;
 };
 
 function noticeDialog(n) {
   openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? '', 100)}
     ${boardReady() ? `<label class="field">분류<select name="category">${NOTICE_KINDS.map(k => option(k, k, n?.category ?? (noticeKind || '일반'))).join('')}</select></label>
     <label class="field">중요<select name="pinned">${option('false', '보통', String(!!n?.pinned))}${option('true', '맨 위에 고정', String(!!n?.pinned))}</select></label>` : ''}
-    <label class="field">내용<textarea name="body" maxlength="2000" placeholder="선택">${esc(n?.body ?? '')}</textarea></label></div>
+    <label class="field">내용<textarea name="body" maxlength="2000" rows="10" placeholder="선택">${esc(n?.body ?? '')}</textarea></label></div>
     ${n && reads ? '<p class="sub">내용을 바꾸면 다시 확인을 받아요.</p>' : ''}`,
     async d => {
       const save = body => n ? write('PATCH', 'notices', body, n.id) : write('POST', 'notices', body);
@@ -1884,9 +1890,7 @@ function noticeDialog(n) {
 
 Object.assign(actions, {
   addNotice: () => noticeDialog(),
-  noticeKind: el => { noticeKind = el.dataset.v; noticeOpen = null; render(); },
-  // 휴대폰에서는 다시 누르면 접는다
-  openNotice: el => { noticeOpen = !isWide() && noticeOpen === +el.dataset.id ? 0 : +el.dataset.id; render(); },
+  noticeKind: el => { noticeKind = el.dataset.v; render(); },
   editNotice: el => noticeDialog(notices.find(x => x.id === +el.dataset.id)),
   async readNotice(el) {
     el.disabled = true;
@@ -1912,7 +1916,7 @@ function searchResults() {
     ...projects.filter(p => has(p.name, p.description)).map(p => item('과업', p.name, short(p.description), `#projects/${p.id}`)),
     ...tasks.filter(t => has(t.title)).map(t => item('할 일', t.title, `${projectOf(t.project_id)} · ${md(t.due)} · ${nameOf(t.assignee)}`, `#projects/${t.project_id}`)),
     ...(links ?? []).filter(l => has(l.title, l.tags, l.file_name)).map(l => linkRow(l, true)),
-    ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body), '#notices')),
+    ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body), `#notices/${n.id}`)),
     ...(comments ?? []).filter(c => !c.auto && c.task_id && has(c.body)).map(c => item('지시', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
     ...(approvals ?? []).filter(a => has(a.title, a.body, a.file_name)).map(a => item(a.week ? '주간 보고' : '결재', a.title, `${nameOf(a.requester)} · ${short(a.body)}`, '#approval')),
     ...(daily ?? []).filter(r => has(r.body)).map(r => item('일일 보고', `${md(r.day)} ${nameOf(r.author)}`, short(r.body), '#report')),
