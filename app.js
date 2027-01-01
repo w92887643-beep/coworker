@@ -526,14 +526,17 @@ const approvalButtons = a => `<button class="btn btn-quiet" data-act="printDoc" 
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'], cancel: ['취소', 'b-wait'] };
 // 기다리는 결재는 누구 차례인지 함께 보여 준다
-const approvalState = a => a.status !== 'wait' ? APPROVAL[a.status][0] : noApprover(a) ? '결재자 없음' : `${approverRank(a.requester)} ${APPROVAL.wait[0]}`;
+const approvalState = a => a.status !== 'wait' ? APPROVAL[a.status][0] : noApprover(a) ? '결재자 없음' : `${approverRank(a.requester) === '팀장' && leadAway() && people.some(p => p.active && p.job_title === '대표') ? '대표' : approverRank(a.requester)} ${APPROVAL.wait[0]}`;
 const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${approvalState(a)}</span>`;
 // 결재라인은 권한이 아니라 직급으로 정한다(실제 제한은 DB 함수가 한다)
 // 사원·대리·과장 → 팀장, 팀장 → 대표, 대표 → 바로 승인
 const RANKS = ['대표', '팀장', '차장', '과장', '대리', '사원'];
 const approver = () => me.job_title === '팀장' || me.job_title === '대표';
 const approverRank = id => ['팀장', '대표'].includes(people.find(p => p.id === id)?.job_title) ? '대표' : '팀장';
-const canApprove = (p, a) => p.job_title === approverRank(a.requester) && (p.id !== a.requester || p.job_title === '대표');
+// 팀장이 모두 휴가이거나 지정된 팀장이 없으면 대표도 팀장 몫을 처리한다(21_대리결재.sql)
+const leadAway = () => !people.some(p => p.active && p.job_title === '팀장' && !offOn(today(), today()).some(e => e.attendees.includes(p.id)));
+const canApprove = (p, a) => (p.job_title === approverRank(a.requester) && (p.id !== a.requester || p.job_title === '대표'))
+  || (p.job_title === '대표' && approverRank(a.requester) === '팀장' && leadAway());
 const decidable = a => a.status === 'wait' && canApprove(me, a);
 const noApprover = a => a.status === 'wait' && !people.some(p => p.active && canApprove(p, a));
 const waiting = () => (approvals ?? []).filter(a => a.status === 'wait' && (approver() ? decidable(a) : a.requester === me.id));
@@ -872,7 +875,7 @@ function bindForm(kind, values) {
 function printSheet(a) {
   const who = people.find(p => p.id === a.requester) ?? {};
   const day = time => time ? md(ymd(new Date(time))) : '';
-  const rank = approverRank(a.requester);
+  const rank = a.status === 'ok' && people.find(p => p.id === a.decided_by)?.job_title === '대표' ? '대표' : approverRank(a.requester);
   const stamp = (name, date, cls = '') => `<td class="${cls}"><strong>${esc(name)}</strong><span>${esc(date)}</span></td>`;
   const parsed = parseForm(a), form = FORMS[a.kind];
   const title = form?.doc ?? (a.kind === '업무보고' ? '주간 업무보고' : `${a.kind} 요청서`);
