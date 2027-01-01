@@ -354,6 +354,7 @@ async function reload(quiet) {
   if (!session) return;
   if (!me?.active) return start();
   if (before !== snapshot()) render();
+  else openedNotice();
 }
 
 // 저장한 뒤: 가진 자료로 바로 그리고 뒤에서 맞춘다. 서버에서만 알 수 있는 결과면 기다린다
@@ -364,7 +365,40 @@ async function refreshView() {
 }
 
 // ---------- 새 소식: 메뉴의 숫자와 목록의 NEW ----------
-// 남이 올린 지 하루(24시간)가 안 된 것이 새 소식이다. 결재는 대기 중인 것만 본다
+// 남이 올린 것 중 아직 안 본 것이 새 소식이다(2주까지). 결재는 대기 중인 것만 본다.
+// 공지는 열어 보면, 나머지는 그 화면을 보고 나가면 본 것이 된다. 본 기록은 이 기기에 둔다
+const SEEN = 'company.seen';
+let seenKept = null;
+function seenBox() {
+  if (seenKept?.id === me.id) return seenKept;
+  let box;
+  try { box = JSON.parse(localStorage.getItem(SEEN))?.[me.id]; } catch { /* 읽지 못하면 새로 만든다 */ }
+  // 처음 쓰는 기기에서 지난 것이 한꺼번에 NEW 가 되지 않게, 하루 전부터 센다
+  seenKept = { id: me.id, since: box?.since ?? Date.now() - 864e5, keys: box?.keys ?? {} };
+  if (!box) saveSeen();
+  return seenKept;
+}
+function saveSeen() {
+  const { id, since, keys } = seenKept;
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN)) ?? {};
+    all[id] = { since, keys };
+    localStorage.setItem(SEEN, JSON.stringify(all));
+  } catch { /* 저장 공간이 없으면 이번에만 기억한다 */ }
+}
+function markSeen(items) {
+  if (!items.length) return;
+  const { keys } = seenBox();
+  for (const [table, id] of items) keys[`${table}:${id}`] = Date.now();
+  for (const k in keys) if (Date.now() - keys[k] > 15 * 864e5) delete keys[k];
+  saveSeen();
+}
+// 화면을 떠날 때 그 화면의 새 소식을 본 것으로 한다
+function markPage(name) {
+  if (!me || name === 'notices' || !(name in NEWS) || (name === 'report' && reportTab !== 'team')) return;
+  markSeen(newsOf(name));
+}
+
 const others = (rows, who) => (rows ?? []).filter(r => r[who] !== me.id);
 const NEWS = {
   notices: () => others(notices, 'created_by').map(n => ['notices', n.id, n.created_at]),
@@ -378,7 +412,10 @@ const NEWS = {
 
 // 메뉴 숫자. 결재는 새 소식이 아니라 내가 처리할 건수다(며칠이 지나도 남는다)
 const badgeOf = name => name === 'approval' ? (approvals ?? []).filter(decidable).length : newsOf(name).length;
-const newsOf = name => (NEWS[name]?.() ?? []).filter(([, , time]) => Date.now() - Date.parse(time) < 864e5);
+const newsOf = name => {
+  const { since, keys } = seenBox(), from = Math.max(since, Date.now() - 14 * 864e5);
+  return (NEWS[name]?.() ?? []).filter(([table, id, time]) => Date.parse(time) > from && !keys[`${table}:${id}`]);
+};
 
 const NEW_TAG = ' <span class="new">NEW</span>';
 const newTag = (table, id) => Object.keys(NEWS).some(k => newsOf(k).some(x => x[0] === table && x[1] === id)) ? NEW_TAG : '';
@@ -396,7 +433,7 @@ function taskRow(t) {
     ${late ? '<span class="badge b-check">지연</span>' : ''}<span class="badge ${STATUS[t.status][1]}">${STATUS[t.status][0]}</span>
     ${canEdit(t) ? `<button class="btn btn-quiet step" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
-    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 지시">지시${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
+    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</li>`;
 }
 
 // 홈의 상자에는 가장 최근에 등록한 1건만 보인다. 상자를 누르면 그 화면으로 가고, 화면이 따로 없는 공지만 접어 둔다
@@ -475,6 +512,8 @@ Object.assign(views, {
 });
 
 // 결재 한 건(휴대폰 목록). 제목을 누르면 문서 모양으로 미리 본다
+// 승인된 휴가: 직원은 시작 전인 자기 것만, 팀장·관리자는 누구 것이든 취소한다(실제 제한은 DB 함수)
+const canCancelLeave = a => a.status === 'ok' && a.kind === '휴가' && !!events?.some(e => e.approval_id === a.id) && (manager() || (a.requester === me.id && a.leave_from > today()));
 const approvalItem = a => `<li><div class="grow"><button type="button" class="doc-open" data-act="preview" data-id="${a.id}">${esc(a.title)}</button>${newTag('approvals', a.id)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
           <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}${noApprover(a) ? `<span class="sub">승인할 사람(직급: ${approverRank(a.requester)})이 지정되지 않았어요. 관리자에게 알려 주세요.</span>` : ''}</div>
@@ -482,9 +521,10 @@ const approvalItem = a => `<li><div class="grow"><button type="button" class="do
 const approvalButtons = a => `<button class="btn btn-quiet" data-act="printDoc" data-id="${a.id}">인쇄·PDF</button>
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
           ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
+          ${canCancelLeave(a) ? `<button class="btn btn-danger" data-act="cancelLeave" data-id="${a.id}">휴가 취소</button>` : ''}
           ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}`;
 
-const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'] };
+const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'], cancel: ['취소', 'b-wait'] };
 // 기다리는 결재는 누구 차례인지 함께 보여 준다
 const approvalState = a => a.status !== 'wait' ? APPROVAL[a.status][0] : noApprover(a) ? '결재자 없음' : `${approverRank(a.requester)} ${APPROVAL.wait[0]}`;
 const approvalBadge = a => `<span class="badge ${APPROVAL[a.status][1]}">${approvalState(a)}</span>`;
@@ -621,8 +661,13 @@ function page() {
 const SHIELD = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.5 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>';
 const whoLabel = () => `<span class="who-name">${esc(me.name)}</span>${me.job_title ? `<span class="rank">${esc(me.job_title)}</span>` : ''}${me.role === 'admin' ? `<span class="admin-mark" role="img" aria-label="관리자" title="관리자">${SHIELD}</span>` : ''}`;
 
+let shownPage = null;
 function render() {
   const p = page();
+  if (shownPage && shownPage !== p) markPage(shownPage);
+  shownPage = p;
+  // 열어 본 공지는 NEW 를 지운다
+  if (p === 'notices' && noticeIdInHash()) markSeen(newsOf('notices').filter(([, id]) => id === noticeIdInHash()));
   const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.id));
   $('#who').innerHTML = whoLabel();
   $('#nav').innerHTML = Object.entries(PAGES)
@@ -631,6 +676,7 @@ function render() {
     ? `<div class="state"><h2>불러오지 못했어요</h2><p>${esc(loadError)}</p><button class="btn btn-primary" data-act="retry">다시 시도하기</button></div>`
     : views[p]();
   main.querySelectorAll('details').forEach(d => d.open = open.has(d.dataset.id));
+  openedNotice();
 }
 
 // ---------- 대화상자 ----------
@@ -840,7 +886,7 @@ function printSheet(a) {
   ].filter(Boolean);
   return `<header><h1>${esc(title)}</h1>
       <table class="stamps"><tr><th>신청</th><th>${esc(rank)}</th></tr>
-      <tr>${stamp(who.name ?? '', day(a.created_at))}${a.status === 'ok' ? stamp(nameOf(a.decided_by), day(a.decided_at), 'ok') : stamp(a.status === 'no' ? '반려' : '', a.status === 'no' ? day(a.decided_at) : '')}</tr></table></header>
+      <tr>${stamp(who.name ?? '', day(a.created_at))}${a.status === 'ok' ? stamp(nameOf(a.decided_by), day(a.decided_at), 'ok') : stamp(a.status === 'no' ? '반려' : a.status === 'cancel' ? '취소' : '', ['no', 'cancel'].includes(a.status) ? day(a.decided_at) : '')}</tr></table></header>
     <table class="sheet"><tr><th>문서번호</th><td colspan="3">NV-${new Date(a.created_at).getFullYear()}-${a.id}</td></tr>
       <tr><th>성명</th><td>${esc(who.name ?? '')}</td><th>소속·직급</th><td>${esc([who.department, who.job_title].filter(Boolean).join(' · '))}</td></tr>
       ${rows.map(([label, value, cls]) => `<tr><th>${esc(label)}</th><td colspan="3" class="${cls ?? ''}">${esc(value)}</td></tr>`).join('')}</table>
@@ -953,6 +999,13 @@ const actions = {
     openDialog('요청을 취소할까요?', '요청 취소하기', `<p>'${esc(a.title)}' 요청이 지워져요.</p>`, async () => {
       await write('DELETE', 'approvals', undefined, a.id);
       await removeAttachment(a.file_path);
+    });
+  },
+  cancelLeave(el) {
+    const a = approvalOf(el);
+    openDialog('휴가를 취소할까요?', '휴가 취소하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p><p class="sub">${period(a.leave_from, a.leave_to)} 휴가가 달력에서 지워지고 결재는 '취소'로 남아요.</p>`, async () => {
+      try { await rpc('cancel_leave', { p_id: a.id }); }
+      catch (e) { throw e.status === 404 ? new Error('supabase/20_휴가취소.sql 을 먼저 실행해 주세요.') : e; }
     });
   },
   removeNotice(el) {
@@ -1068,6 +1121,14 @@ Object.assign(actions, {
         await write('PATCH', 'profiles', body, p.id);
         if (sqlReady()) await api('/rest/v1/profile_private', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: p.id, hired_on: d.hired_on || null, memo: d.memo } });
       });
+    // 직급을 고르면 권한도 맞춰 둔다. 관리자는 건드리지 않고, 다시 고를 수 있다
+    const rankBox = $('#dlg-body [name=job_title]'), roleBox = $('#dlg-body [name=role]');
+    if (rankBox && roleBox) rankBox.addEventListener('change', () => {
+      const want = ['대표', '팀장'].includes(rankBox.value) ? 'lead' : 'staff';
+      if (roleBox.value === 'admin' || roleBox.value === want) return;
+      roleBox.value = want;
+      $('#dlg-error').textContent = `직급에 맞춰 권한을 '${ROLES[want]}'(으)로 바꿨어요. 다시 고를 수 있어요.`;
+    });
     if (!sqlReady()) return;
     const preview = () => $('#preview').innerHTML = avatar({ name: p.name, photo }, 'big');
     preview();
@@ -1116,6 +1177,8 @@ main.addEventListener('input', e => {
 // 메뉴를 누르면 가진 자료로 바로 그리고, 새 자료는 뒤에서 받는다
 // 휴대폰에서 다른 앱을 쓰다 돌아오거나 인터넷이 다시 연결되면 새 자료를 받는다
 // 앱을 보면 아이콘의 알림 숫자를 지운다
+// 앱을 닫거나 다른 앱으로 가도 보던 화면은 본 것이다
+document.addEventListener('visibilitychange', () => { if (document.hidden && me?.active && !appBox.hidden) markPage(shownPage); });
 function clearBadge() {
   if (document.hidden) return;
   navigator.clearAppBadge?.().catch(() => {});
@@ -1266,7 +1329,7 @@ function eventDialog(e) {
 
 function removeEventDialog(e) {
   openDialog('일정을 삭제할까요?', '삭제하기', `<p>'${esc(eventTitle(e))}' 일정(${period(e.start_date, e.end_date)})이 지워지고 되돌릴 수 없어요.</p>
-    ${e.approval_id ? '<p class="sub">결재 기록은 남아요. 다시 올리려면 휴가를 새로 신청해야 해요.</p>' : ''}`, () => write('DELETE', 'events', undefined, e.id));
+    ${e.approval_id ? '<p class="sub">결재 기록은 남아요(휴가 취소). 다시 올리려면 휴가를 새로 신청해야 해요.</p>' : ''}`, () => write('DELETE', 'events', undefined, e.id));
 }
 
 function resourceDialog() {
@@ -1336,8 +1399,8 @@ function checkLeave(d) {
 }
 
 // ---------- 과업: 목록, 상세, 업무 지시 ----------
-// comments 가 null 이면 supabase/08_과업상세.sql 을 아직 적용하지 않은 것이다. 그때는 설명과 지시를 숨긴다
-// 진행 기록은 화면에 보여 주지 않는다. 서버에는 남고, 할 일에 단 지시만 보여 준다
+// comments 가 null 이면 supabase/08_과업상세.sql 을 아직 적용하지 않은 것이다. 그때는 설명과 댓글을 숨긴다
+// 진행 기록은 화면에 보여 주지 않는다. 서버에는 남고, 할 일에 단 댓글만 보여 준다
 const projectIdInHash = () => page() === 'projects' ? +location.hash.split('/')[1] || 0 : 0;
 const currentProject = () => projects.find(p => p.id === projectIdInHash());
 const when = time => { const d = new Date(time); return `${md(ymd(d))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -1413,7 +1476,7 @@ function orderRow(t) {
     <span class="order-due${late ? ' late' : ''}">${md(t.due)}${late ? ` · ${late}일 지남` : ''}</span>
     <span class="order-acts">${canEdit(t) ? `<button class="btn" data-act="step" data-id="${t.id}" aria-label="${esc(t.title)} ${next}">${next}</button>
     <button class="btn btn-quiet" data-act="editTask" data-id="${t.id}" aria-label="${esc(t.title)} 수정">수정</button>` : ''}
-    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 지시">지시${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</span></li>`;
+    ${comments ? `<button class="btn btn-quiet" data-act="talk" data-id="${t.id}" aria-label="${esc(t.title)} 댓글">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}</span></li>`;
 }
 
 function memberCard(p, who) {
@@ -1571,7 +1634,7 @@ function copyDialog(p) {
   const moved = (day, start) => ymd(new Date(Date.parse(start) + Date.parse(day) - Date.parse(base)));
   openDialog('과업 복사', '만들기', `<div class="group">${required('새 과업 이름', 'name', `${p.name} (복사)`.slice(0, 100), 100)}
     <label class="field">시작일<input type="date" name="starts_on" value="${today()}" required></label></div>
-    <p class="sub">단계와 할 일 ${own.length}건을 예정 상태로 복사해요. 마감일은 새 시작일에 맞춰 옮기고, 자료와 지시 내용은 복사하지 않아요.</p>`,
+    <p class="sub">단계와 할 일 ${own.length}건을 예정 상태로 복사해요. 마감일은 새 시작일에 맞춰 옮기고, 자료와 댓글은 복사하지 않아요.</p>`,
     async d => {
       const body = { name: d.name.trim(), description: p.description };
       if (p.description === undefined) delete body.description;
@@ -1589,7 +1652,7 @@ function removeProjectDialog(p) {
   const count = items => (items ?? []).filter(x => x.project_id === p.id).length;
   const files = (links ?? []).filter(l => l.project_id === p.id && l.path);
   openDialog('과업을 삭제할까요?', '삭제하기', `<p>'${esc(p.name)}' 과업을 지워요.</p>
-    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 지시 ${count(comments)}건과 진행 기록이 함께 지워지고 되돌릴 수 없어요.</p>`,
+    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 댓글 ${count(comments)}건과 진행 기록이 함께 지워지고 되돌릴 수 없어요.</p>`,
     async () => {
       try { await rpc('delete_project', { p_id: p.id }); }
       catch (e) { throw e.status === 404 ? new Error('supabase/13_과업삭제.sql 을 먼저 실행해 주세요.') : e; }
@@ -1682,9 +1745,9 @@ views.projects = () => {
 // 할 일 하나의 댓글 창
 function talkDialog(task) {
   const thread = comments.filter(c => c.task_id === task.id && !c.auto).reverse();
-  openDialog('일반 지시', '보내기', `<p>${esc(task.title)}</p>
-    <div class="group thread">${list(thread.map(commentRow), '아직 지시가 없어요.')}</div>
-    <div class="group"><label class="field">지시 내용·답글<textarea name="body" maxlength="1000" required></textarea></label></div>`,
+  openDialog('댓글', '보내기', `<p>${esc(task.title)}</p>
+    <div class="group thread">${list(thread.map(commentRow), '아직 댓글이 없어요.')}</div>
+    <div class="group"><label class="field">댓글<textarea name="body" maxlength="1000" required></textarea></label></div>`,
     async d => { await addComment({ project_id: task.project_id, task_id: task.id, body: d.body }); return '보냈어요.'; });
 }
 async function addComment(body) {
@@ -1692,7 +1755,7 @@ async function addComment(body) {
   notify('comment', (await write('POST', 'comments', { ...body, body: body.body.trim() })).id);
 }
 function removeCommentDialog(c) {
-  openDialog('지시를 삭제할까요?', '삭제하기', `<p class="pre">${esc(c.body)}</p><p class="sub">지우면 되돌릴 수 없어요.</p>`, () => write('DELETE', 'comments', undefined, c.id));
+  openDialog('댓글을 삭제할까요?', '삭제하기', `<p class="pre">${esc(c.body)}</p><p class="sub">지우면 되돌릴 수 없어요.</p>`, () => write('DELETE', 'comments', undefined, c.id));
 }
 
 Object.assign(actions, {
@@ -1897,6 +1960,17 @@ const readBy = (notice, user) => reads.some(r => r.notice_id === notice.id && r.
 
 // 확인 단추와 읽음 현황, 관리 단추
 const confirmButton = n => reads && !readBy(n, me.id) && n.created_by !== me.id ? `<button class="btn btn-quiet" data-act="readNotice" data-id="${n.id}" aria-label="${esc(n.title)} 확인">확인</button>` : '';
+const confirming = new Set();
+async function openedNotice() {
+  if (page() !== 'notices' || !fresh || loadError || document.hidden || !reads) return;
+  const n = notices.find(x => x.id === noticeIdInHash());
+  if (!n || n.created_by === me.id || readBy(n, me.id) || confirming.has(n.id)) return;
+  confirming.add(n.id);
+  // 실패하면 '확인' 단추가 남아 있어 직접 누를 수 있다
+  try { await write('POST', 'notice_reads', { notice_id: n.id }); await refreshView(); }
+  catch { /* 다음에 열 때 다시 한다 */ }
+  confirming.delete(n.id);
+}
 const noticeWho = n => [n.created_by && nameOf(n.created_by), md(ymd(new Date(n.created_at)))].filter(Boolean).join(' · ');
 
 // 홈의 공지 한 줄: 제목만 보여 주고, 누르면 상세 화면으로 간다
@@ -1992,7 +2066,7 @@ function searchResults() {
     ...tasks.filter(t => has(t.title)).map(t => item('할 일', t.title, `${projectOf(t.project_id)} · ${md(t.due)} · ${nameOf(t.assignee)}`, `#projects/${t.project_id}`)),
     ...(links ?? []).filter(l => has(l.title, l.tags, l.file_name)).map(l => linkRow(l, true)),
     ...(notices ?? []).filter(n => has(n.title, n.body)).map(n => item('공지', n.title, short(n.body), `#notices/${n.id}`)),
-    ...(comments ?? []).filter(c => !c.auto && c.task_id && has(c.body)).map(c => item('지시', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
+    ...(comments ?? []).filter(c => !c.auto && c.task_id && has(c.body)).map(c => item('댓글', short(c.body), `${projectOf(c.project_id)} · ${nameOf(c.author)}`, `#projects/${c.project_id}`)),
     ...(approvals ?? []).filter(a => has(a.title, a.body, a.file_name)).map(a => item(a.week ? '주간 보고' : '결재', a.title, `${nameOf(a.requester)} · ${short(a.body)}`, '#approval')),
     ...(daily ?? []).filter(r => has(r.body)).map(r => item('일일 보고', `${md(r.day)} ${nameOf(r.author)}`, short(r.body), '#report')),
     ...(events ?? []).filter(e => has(e.title)).map(e => item('일정', e.title, md(e.start_date), '#schedule')),
@@ -2010,7 +2084,7 @@ main.addEventListener('input', e => {
 const wideQuery = matchMedia('(min-width: 768px)');
 const isWide = () => wideQuery.matches;
 let picks = {}, sorts = {}, filters = { project: '', who: '', status: '' };
-function resetLayout() { picks = {}; sorts = {}; filters = { project: '', who: '', status: '' }; $('#topSearch').value = ''; }
+function resetLayout() { shownPage = null; picks = {}; sorts = {}; filters = { project: '', who: '', status: '' }; $('#topSearch').value = ''; }
 
 // 표 하나. cols = [제목, 칸 내용, 정렬 값, 칸 모양]
 function sorted(name, cols, rows) {
@@ -2040,7 +2114,7 @@ function taskBoard() {
   return `<div class="filter">${select('project', '과업', projects.map(p => [String(p.id), p.name]))}${select('who', '담당자', people.map(p => [p.id, p.name]))}${select('status', '상태', Object.entries(STATUS).map(([k, v]) => [k, v[0]]))}</div>
     <div class="master"><section class="card"><h2>할 일 목록 ${rows.length}</h2>${table('tasks', TASK_COLS, rows, t, '조건에 맞는 할 일이 없어요.')}</section>
     ${t ? `<section class="card detail"><h2>상세</h2><dl class="info"><dt>할 일</dt><dd>${esc(t.title)}</dd><dt>과업</dt><dd><a href="#projects/${t.project_id}">${esc(projectOf(t.project_id))}</a></dd><dt>담당자</dt><dd>${esc(nameOf(t.assignee))}</dd><dt>마감일</dt><dd>${md(t.due)}</dd><dt>상태</dt><dd>${STATUS[t.status][0]}</dd></dl>
-      <div class="dlg-actions">${comments ? `<button class="btn" data-act="talk" data-id="${t.id}">지시${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}${canEdit(t) ? `<button class="btn" data-act="editTask" data-id="${t.id}">수정</button><button class="btn" data-act="step" data-id="${t.id}">${next}</button>` : ''}</div></section>` : ''}</div>`;
+      <div class="dlg-actions">${comments ? `<button class="btn" data-act="talk" data-id="${t.id}">댓글${talkCount(t.id) ? ` ${talkCount(t.id)}` : ''}</button>` : ''}${canEdit(t) ? `<button class="btn" data-act="editTask" data-id="${t.id}">수정</button><button class="btn" data-act="step" data-id="${t.id}">${next}</button>` : ''}</div></section>` : ''}</div>`;
 }
 const projectViews = views.projects;
 views.projects = () => projectViews() + (isWide() && !currentProject() && projects.length ? taskBoard() : '');
