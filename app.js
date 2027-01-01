@@ -51,10 +51,10 @@ async function api(path, opt = {}) {
   }
 }
 
-async function selectAll(table, order) {
+async function selectAll(table, order, columns = '*') {
   const rows = [];
   for (;;) {
-    const page = await api(`/rest/v1/${table}?select=*&order=${order}&limit=1000&offset=${rows.length}`);
+    const page = await api(`/rest/v1/${table}?select=${columns}&order=${order}&limit=1000&offset=${rows.length}`);
     rows.push(...page);
     if (page.length < 1000) return rows;
   }
@@ -145,6 +145,7 @@ $('#logout').onclick = async () => {
   try { await pushOff(); } catch { /* 알림 해제에 실패해도 로그아웃은 한다 */ }
   try { await call('/auth/v1/logout?scope=local', { method: 'POST', token: session.access_token }); } catch { /* 이 기기의 로그인 정보는 아래에서 지운다 */ }
   saveSession(null);
+  localStorage.removeItem(DRAFT);
   Object.assign(draft, { memo: '', plan: '', from: null, comment: {}, daily: {} });
   reportTab = 'mine'; reportDay = 0; teamDate = new Date(); pastWho = ''; searchWord = ''; resetLayout();
   location.hash = '';
@@ -220,6 +221,21 @@ let links = [], linkSearch = '';
 let events = [];  // 07_일정.sql 적용 전에는 null
 let resources = [];  // 장비·차량. 14_책임자_예약.sql 적용 전에는 null(책임자 권한도 그때부터)
 const draft = { memo: '', plan: '', from: null, comment: {}, order: {}, daily: {} };
+// 일일·주간 보고에 쓰던 글은 앱을 닫아도 남게 이 기기에 둔다. 제출하거나 로그아웃하면 지운다
+const DRAFT = 'company.draft';
+function keepDraft() {
+  const { memo, plan, from, daily } = draft;
+  try { localStorage.setItem(DRAFT, JSON.stringify({ id: me.id, week: monday(), memo, plan, from, daily })); } catch { /* 저장 공간이 없으면 화면에만 둔다 */ }
+}
+function restoreDraft() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(DRAFT));
+    if (kept?.id !== me.id) return;
+    const oldest = ymd(new Date(Date.now() - 7 * 864e5));
+    draft.daily = Object.fromEntries(Object.entries(kept.daily ?? {}).filter(([day]) => day >= oldest));
+    if (kept.week === monday()) Object.assign(draft, { memo: kept.memo ?? '', plan: kept.plan ?? '', from: kept.from ?? null });
+  } catch { /* 읽지 못하면 새로 쓴다 */ }
+}
 let reads = [];  // 공지 읽음. 10_편의.sql 적용 전에는 null
 let daily = [];  // 일일 보고. 09_보고.sql 적용 전에는 null
 let comments = [];  // 08_과업상세.sql 적용 전에는 null
@@ -244,10 +260,23 @@ function patch(method, table, row, id) {
   else ['tasks', 'projects', 'events', 'resources'].includes(table) ? list.push(row) : list.unshift(row);
 }
 
+// 사진은 덩치가 커서 처음과 10분마다만 받고, 그 사이에는 가진 것을 쓴다
+let photosAt = 0, loadedAt = 0;
+function loadProfiles() {
+  const full = !people.length || Date.now() - photosAt > 6e5;
+  const columns = full ? '*' : Object.keys(people[0]).filter(k => k !== 'photo').join(',');
+  return selectAll('profiles', 'name.asc,id.asc', columns).then(rows => {
+    if (full) { photosAt = Date.now(); return rows; }
+    const kept = new Map(people.map(p => [p.id, p.photo]));
+    if (rows.some(p => !kept.has(p.id))) photosAt = 0; // 새 직원의 사진은 다음에 받는다
+    return rows.map(p => ({ ...p, photo: kept.get(p.id) ?? null }));
+  });
+}
+
 async function load() {
   const seq = ++loadSeq;
   const myId = session.user.id;
-  const profiles = selectAll('profiles', 'name.asc,id.asc');
+  const profiles = loadProfiles();
   // 처음에는 승인된 직원인지부터 본다. 그 뒤에는 모든 표를 한꺼번에 받는다
   if (me?.id !== myId || !me.active) {
     people = await profiles;
@@ -257,7 +286,7 @@ async function load() {
   // 04_2단계.sql 을 적용하기 전에는 표가 없다(null)
   const optional = (table, order) => selectAll(table, order).catch(e => { if (e.status === 404) return null; throw e; });
   const got = await Promise.all([profiles,
-    optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc'), optional('daily_reports', 'day.desc,id.desc'), optional('notice_reads', 'notice_id.desc,user_id.asc'),
+    optional('approvals', 'created_at.desc,id.desc'), optional('notices', 'created_at.desc,id.desc'), optional('links', 'created_at.desc,id.desc'), optional('events', 'start_date.asc,id.asc'), optional('comments', 'created_at.desc,id.desc&auto=is.false'), optional('daily_reports', 'day.desc,id.desc'), optional('notice_reads', 'notice_id.desc,user_id.asc'),
     selectAll('projects', 'name.asc,id.asc'), selectAll('tasks', 'due.asc,id.asc'),
     // 02_직원정보.sql 을 적용하기 전에는 표가 없다
     me.role === 'admin' ? selectAll('profile_private', 'id.asc').catch(e => { if (e.status === 404) return []; throw e; }) : [],
@@ -266,6 +295,7 @@ async function load() {
   [people, approvals, notices, links, events, comments, daily, reads, projects, tasks, secrets, resources] = got;
   me = people.find(p => p.id === myId);
   fresh = true;
+  loadedAt = Date.now();
   remember();
 }
 
@@ -287,6 +317,7 @@ function recall() {
 async function start() {
   // 지난번에 받은 자료가 있으면 먼저 보여 주고, 새 자료는 뒤에서 받는다
   if (recall()) {
+    restoreDraft();
     authBox.hidden = true;
     appBox.hidden = false;
     render();
@@ -309,6 +340,7 @@ async function start() {
     $('#out').onclick = $('#logout').onclick;
     return;
   }
+  restoreDraft();
   authBox.hidden = true;
   appBox.hidden = false;
   render();
@@ -344,6 +376,8 @@ const NEWS = {
   approval: () => others(approvals, 'requester').filter(a => a.status === 'wait').map(a => ['approvals', a.id, a.created_at]),
 };
 
+// 메뉴 숫자. 결재는 새 소식이 아니라 내가 처리할 건수다(며칠이 지나도 남는다)
+const badgeOf = name => name === 'approval' ? (approvals ?? []).filter(decidable).length : newsOf(name).length;
 const newsOf = name => (NEWS[name]?.() ?? []).filter(([, , time]) => Date.now() - Date.parse(time) < 864e5);
 
 const NEW_TAG = ' <span class="new">NEW</span>';
@@ -592,7 +626,7 @@ function render() {
   const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.id));
   $('#who').innerHTML = whoLabel();
   $('#nav').innerHTML = Object.entries(PAGES)
-    .map(([k, label]) => `${NAV_GROUP[k] ? `<span class="nav-group">${NAV_GROUP[k]}</span>` : ''}<a class="nav-${k}" href="#${k}" ${k === p ? 'aria-current="page"' : ''} ${k === 'more' && ['report', 'admin'].includes(p) ? 'data-inside' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${countTag(newsOf(k === 'more' ? 'report' : k).length)}</a>`).join('');
+    .map(([k, label]) => `${NAV_GROUP[k] ? `<span class="nav-group">${NAV_GROUP[k]}</span>` : ''}<a class="nav-${k}" href="#${k}" ${k === p ? 'aria-current="page"' : ''} ${k === 'more' && ['report', 'admin'].includes(p) ? 'data-inside' : ''}><span class="tile tile-${k}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg></span>${label}${countTag(badgeOf(k === 'more' ? 'report' : k))}</a>`).join('');
   main.innerHTML = loadError
     ? `<div class="state"><h2>불러오지 못했어요</h2><p>${esc(loadError)}</p><button class="btn btn-primary" data-act="retry">다시 시도하기</button></div>`
     : views[p]();
@@ -602,6 +636,7 @@ function render() {
 // ---------- 대화상자 ----------
 const dialog = $('#dialog'), form = $('#form');
 let submit = null;
+let typed = false; // 창에 글을 적었는지. 적은 글은 한 번 더 확인하고 버린다
 function openDialog(title, ok, body, onSubmit) {
   $('#dlg-title').textContent = title;
   $('#dlg-ok').textContent = ok;
@@ -610,6 +645,7 @@ function openDialog(title, ok, body, onSubmit) {
   $('#dlg-body').innerHTML = body;
   $('#dlg-error').textContent = '';
   submit = onSubmit;
+  typed = false;
   dialog.showModal();
 }
 form.onsubmit = async e => {
@@ -647,7 +683,17 @@ $('#dlg-body').addEventListener('click', e => {
   row.insertAdjacentHTML('afterend', `<div class="picker">${[...select.options].map(o => `<button type="button" data-value="${esc(o.value)}" aria-pressed="${o.selected}">${esc(o.textContent)}</button>`).join('')}</div>`);
   row.nextElementSibling.scrollIntoView({ block: 'nearest' });
 });
-$('#dlg-cancel').onclick = $('#dlg-close').onclick = () => dialog.close();
+function closeDialog() {
+  if (!typed) return dialog.close();
+  typed = false;
+  $('#dlg-error').textContent = '적던 내용이 있어요. 한 번 더 누르면 지우고 닫아요.';
+  $('#dlg-error').scrollIntoView({ block: 'nearest' });
+}
+$('#dlg-cancel').onclick = $('#dlg-close').onclick = closeDialog;
+dialog.addEventListener('cancel', e => { if (typed) { e.preventDefault(); closeDialog(); } });
+$('#dlg-body').addEventListener('input', e => {
+  if (e.target.matches('textarea, input:not([type]), input[type=text], input[type=url], input[type=tel], input[type=number]')) typed = true;
+});
 
 let timer;
 function toast(text) {
@@ -831,6 +877,7 @@ const actions = {
         : (await write('POST', 'approvals', { kind: '업무보고', title, body, week })).id;
       notify('approval', id);
       Object.assign(draft, { memo: '', plan: '', from: null });
+      keepDraft();
       toast('보고를 올렸어요.');
     } catch (e) { toast(explain(e)); }
     await refreshView();
@@ -842,7 +889,11 @@ const actions = {
       <label class="field">제목<input name="title" maxlength="100"></label>
       <label class="field"><span id="mainLabel">내용</span><textarea name="body" maxlength="3500" required></textarea></label>${attachField('첨부')}</div>`,
       async d => {
-        if (events && d.kind === '휴가') checkLeave(d);
+        if (events && d.kind === '휴가') {
+          checkLeave(d);
+          const clash = leaveClash(d.leave_from, d.leave_to, me.id);
+          if (clash) throw new Error(clash);
+        }
         const row = { kind: d.kind, ...formResult(d.kind, d), ...(events && d.kind === '휴가' && { leave_from: d.leave_from, leave_to: d.leave_to }) };
         if (!row.title) throw new Error('제목을 적어 주세요.');
         try {
@@ -859,7 +910,11 @@ const actions = {
       ${parsed ? formInputs(a.kind, parsed.values) : ''}${required('제목', 'title', a.title, 100)}
       <label class="field">${parsed ? FORMS[a.kind].main : '내용'}<textarea name="body" maxlength="${parsed ? 3500 : 4000}" required>${esc(parsed ? parsed.main : a.body)}</textarea></label>${attachField(a.file_path ? '첨부 바꾸기' : '첨부')}</div>`,
       async d => {
-        if (leave) checkLeave(d);
+        if (leave) {
+          checkLeave(d);
+          const clash = leaveClash(d.leave_from, d.leave_to, me.id, a.id);
+          if (clash) throw new Error(clash);
+        }
         const { title, body } = parsed ? formResult(a.kind, d) : d;
         notify('approval', await withAttachment(async file => {
           const id = await rpc('resubmit_approval', { p_id: a.id, p_title: title, p_body: body, ...(leave ? { p_from: d.leave_from, p_to: d.leave_to } : {}), ...(file && { p_path: file.path, p_name: file.name }) });
@@ -879,8 +934,14 @@ const actions = {
   },
   approve(el) {
     const a = approvalOf(el);
-    openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p>${a.leave_from ? `<p class="sub">휴가 ${period(a.leave_from, a.leave_to)} · 승인하면 모두의 달력에 표시돼요.</p>` : ''}<div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
-      async d => { notify('decision', await rpc('decide_approval', { p_id: a.id, p_ok: true, p_note: d.note })); });
+    // 승인하는 사람이 같은 날 누가 쉬는지 보고 정한다
+    const off = a.leave_from ? [...new Set(offOn(a.leave_from, a.leave_to).flatMap(e => e.attendees))] : [];
+    const others = off.filter(id => id !== a.requester).map(nameOf).join(', ');
+    openDialog('승인할까요?', '승인하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p>${a.leave_from ? `<p class="sub">휴가 ${period(a.leave_from, a.leave_to)} · 승인하면 모두의 달력에 표시돼요.</p>` : ''}${others ? `<p class="sub">같은 날 휴가: ${esc(others)}</p>` : ''}${off.includes(a.requester) ? '<p class="sub">이미 휴가로 잡힌 날이에요. 반려해 주세요.</p>' : ''}<div class="group"><label class="field">의견<textarea name="note" maxlength="500" placeholder="선택"></textarea></label></div>`,
+      async d => {
+        if (off.includes(a.requester)) throw new Error('같은 날 휴가가 이미 있어 승인할 수 없어요.');
+        notify('decision', await rpc('decide_approval', { p_id: a.id, p_ok: true, p_note: d.note }));
+      });
   },
   reject(el) {
     const a = approvalOf(el);
@@ -998,6 +1059,7 @@ Object.assign(actions, {
           const own = sqlReady() ? { p_department: d.department, p_phone: d.phone, p_photo: photo } : { p_department: '', p_phone: '', p_photo: null };
           await api('/rest/v1/rpc/update_my_profile', { method: 'POST', body: { p_name: d.name, ...own } })
             .catch(e => { if (e.code !== 'PGRST202') throw e; throw new Error('관리자에게 supabase/16_내프로필.sql 실행을 요청해 주세요.'); });
+          photosAt = 0;
           return;
         }
         const body = { name: d.name };
@@ -1043,7 +1105,7 @@ main.addEventListener('click', async e => {
   actions[el.dataset.act](el);
 });
 main.addEventListener('input', e => {
-  if (e.target.id === 'memo' || e.target.id === 'plan') draft[e.target.id] = e.target.value;
+  if (e.target.id === 'memo' || e.target.id === 'plan') { draft[e.target.id] = e.target.value; keepDraft(); }
   if (e.target.id === 'linkSearch') { linkSearch = e.target.value; $('#found').innerHTML = found(); }
   if (e.target.id !== 'search') return;
   search = e.target.value;
@@ -1064,7 +1126,12 @@ navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}
 const catchUp = () => { clearBadge(); if (!document.hidden && session && me?.active && !appBox.hidden) reload(true); };
 document.addEventListener('visibilitychange', catchUp);
 addEventListener('online', catchUp);
-addEventListener('hashchange', () => { if (me?.active && !appBox.hidden) { render(); reload(true); } });
+// 방금 받은 자료가 있으면 화면만 바꾼다(1분). 저장, 앱으로 돌아오기, 인터넷 재연결 때는 바로 다시 받는다
+addEventListener('hashchange', () => {
+  if (!me?.active || appBox.hidden) return;
+  render();
+  if (!fresh || loadError || Date.now() - loadedAt > 60000) reload(true);
+});
 
 // ---------- 일정: 달력, 회의·외근·휴가 ----------
 // events 가 null 이면 supabase/07_일정.sql 을 아직 적용하지 않은 것이다. 그때는 할 일 마감만 보여 준다
@@ -1255,6 +1322,13 @@ function bindLeave(isLeave) {
   const [from, to] = fields.map(f => f.querySelector('input'));
   fields.forEach(f => { f.hidden = !isLeave; f.querySelector('input').required = isLeave; });
   from.onchange = () => { if (!to.value || to.value < from.value) to.value = from.value; };
+}
+// 그 기간에 휴가로 올라간 일정
+const offOn = (from, to) => (events ?? []).filter(e => e.kind === '휴가' && e.start_date <= to && from <= e.end_date);
+// 같은 사람이 같은 날에 휴가를 두 번 올리지 못하게 한다. 지운 휴가는 일정에 없으므로 다시 올릴 수 있다
+function leaveClash(from, to, who, skip) {
+  if ((approvals ?? []).some(a => a.id !== skip && a.requester === who && a.kind === '휴가' && a.status === 'wait' && a.leave_from && a.leave_from <= to && from <= a.leave_to)) return '그 날짜에 이미 올린 휴가 신청이 있어요.';
+  return offOn(from, to).some(e => e.attendees.includes(who)) ? '그 날짜는 이미 휴가예요.' : '';
 }
 function checkLeave(d) {
   if (d.leave_to < d.leave_from) throw new Error('끝나는 날이 시작일보다 빨라요.');
@@ -1515,7 +1589,7 @@ function removeProjectDialog(p) {
   const count = items => (items ?? []).filter(x => x.project_id === p.id).length;
   const files = (links ?? []).filter(l => l.project_id === p.id && l.path);
   openDialog('과업을 삭제할까요?', '삭제하기', `<p>'${esc(p.name)}' 과업을 지워요.</p>
-    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 지시·기록 ${count(comments)}건이 함께 지워지고 되돌릴 수 없어요.</p>`,
+    <p class="sub">할 일 ${count(tasks)}건, 자료 ${count(links)}건, 지시 ${count(comments)}건과 진행 기록이 함께 지워지고 되돌릴 수 없어요.</p>`,
     async () => {
       try { await rpc('delete_project', { p_id: p.id }); }
       catch (e) { throw e.status === 404 ? new Error('supabase/13_과업삭제.sql 을 먼저 실행해 주세요.') : e; }
@@ -1782,6 +1856,7 @@ Object.assign(actions, {
     try {
       await write(sent ? 'PATCH' : 'POST', 'daily_reports', sent ? { body } : { day, body }, sent?.id);
       delete draft.daily[day];
+      keepDraft();
       toast('일일 보고를 제출했어요.');
     } catch (e) { toast(explain(e)); }
     await refreshView();
@@ -1792,6 +1867,7 @@ main.addEventListener('input', e => {
   if (!part) return;
   const day = ymd(shiftDay(new Date(), -reportDay));
   draft.daily[day] = { ...dailyValues(day, dailyOf(me.id, day)), [part]: e.target.value };
+  keepDraft();
 });
 main.addEventListener('change', e => { if (e.target.id === 'pastWho') { pastWho = e.target.value; render(); } });
 
