@@ -2022,6 +2022,9 @@ const noticeWho = n => [n.created_by && nameOf(n.created_by), md(ymd(new Date(n.
 // 홈의 공지 한 줄: 제목만 보여 주고, 누르면 상세 화면으로 간다
 const noticeRow = n => `<li><div class="grow"><a class="notice-pick" href="#notices/${n.id}">${esc(n.title)}</a>${newTag('notices', n.id)}<span class="sub">${esc(noticeWho(n))}</span></div>${confirmButton(n)}</li>`;
 
+// 공지 속 https 주소는 눌러서 갈 수 있게
+const linked = text => esc(text).replace(/https:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+
 function noticeDetail(n) {
   let status = '';
   if (reads && manager()) {
@@ -2034,7 +2037,7 @@ function noticeDetail(n) {
     + (manager() ? `<button class="btn btn-danger" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>` : '');
   return `<div class="reading"><p><a href="#notices">공지 목록으로</a></p>
     <article class="card field notice-view">${noticeBadge(n)}<h1>${esc(n.title)}${newTag('notices', n.id)}</h1><p class="sub">${esc(noticeWho(n))}</p>
-      <div class="notice-body pre">${n.body ? esc(n.body) : '<span class="sub">내용이 없어요.</span>'}</div>
+      <div class="notice-body pre">${n.body ? linked(n.body) : '<span class="sub">내용이 없어요.</span>'}</div>
       ${status}${buttons ? `<div class="dlg-actions">${buttons}</div>` : ''}</article></div>`;
 }
 
