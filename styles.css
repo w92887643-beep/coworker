@@ -692,3 +692,5 @@ a.notice-pick:hover { color: var(--accent); }
 .rows li.notice-row.unread a.notice-pick { font-weight: 700; }
 .notice-group { margin: 18px 2px 6px; }
 .notice-group + .card.field { margin-top: 0; }
+/* PC: 공지 상세는 목록처럼 화면 너비에 맞춘다 */
+@media (min-width: 768px) { .reading > .card.notice-view { max-width: none; } }
