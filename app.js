@@ -514,6 +514,8 @@ Object.assign(views, {
 // 결재 한 건(휴대폰 목록). 제목을 누르면 문서 모양으로 미리 본다
 // 승인된 휴가: 직원은 시작 전인 자기 것만, 팀장·관리자는 누구 것이든 취소한다(실제 제한은 DB 함수)
 const canCancelLeave = a => a.status === 'ok' && a.kind === '휴가' && !!events?.some(e => e.approval_id === a.id) && (manager() || (a.requester === me.id && a.leave_from > today()));
+// 지우기: 관리자는 모두, 직원은 반려·취소된 자기 것(기다리는 것은 '취소' 단추). 실제 제한은 DB 가 한다
+const canRemoveApproval = a => a.requester === me.id && a.status === 'wait' ? false : me.role === 'admin' || (a.requester === me.id && ['no', 'cancel'].includes(a.status));
 const approvalItem = a => `<li><div class="grow"><button type="button" class="doc-open" data-act="preview" data-id="${a.id}">${esc(a.title)}</button>${newTag('approvals', a.id)}<span class="sub">${a.kind}${a.leave_from ? ` ${period(a.leave_from, a.leave_to)}` : ''} · ${esc(nameOf(a.requester))} · ${md(ymd(new Date(a.created_at)))}${a.decided_by ? ` · 처리 ${esc(nameOf(a.decided_by))}` : ''}</span></div>
           ${approvalBadge(a)}
           <div class="sunken wide"><span class="pre">${esc(a.body)}</span>${a.file_path ? `<span class="sub"><button class="btn btn-link" data-act="attachment" data-id="${a.id}">첨부: ${esc(a.file_name)}</button></span>` : ''}${a.note ? `<span class="sub">의견: ${esc(a.note)}</span>` : ''}${noApprover(a) ? `<span class="sub">승인할 사람(직급: ${approverRank(a.requester)})이 지정되지 않았어요. 관리자에게 알려 주세요.</span>` : ''}</div>
@@ -522,6 +524,7 @@ const approvalButtons = a => `<button class="btn btn-quiet" data-act="printDoc" 
           ${decidable(a) ? `<button class="btn" data-act="approve" data-id="${a.id}">승인</button><button class="btn btn-danger" data-act="reject" data-id="${a.id}">반려</button>` : ''}
           ${a.requester === me.id && a.status === 'wait' ? `<button class="btn btn-quiet" data-act="cancel" data-id="${a.id}">취소</button>` : ''}
           ${canCancelLeave(a) ? `<button class="btn btn-danger" data-act="cancelLeave" data-id="${a.id}">휴가 취소</button>` : ''}
+          ${canRemoveApproval(a) ? `<button class="btn btn-danger" data-act="removeApproval" data-id="${a.id}">삭제</button>` : ''}
           ${a.requester === me.id && a.status === 'no' && a.week !== monday() ? `<button class="btn" data-act="resubmit" data-id="${a.id}">고쳐서 다시 올리기</button>` : ''}`;
 
 const APPROVAL = { wait: ['승인 대기', 'b-wait'], ok: ['승인', 'b-done'], no: ['반려', 'b-fail'], cancel: ['취소', 'b-wait'] };
@@ -913,6 +916,11 @@ addEventListener('hashchange', () => document.body.classList.remove('printing'))
 // data-act 이름과 같은 함수를 부른다. 직원 동작은 actions-people.js, 백업은 backup.js 에서 더한다
 // 설명 칸은 08_과업상세.sql 을 적용한 뒤에만 보인다
 const descriptionField = value => comments ? `<label class="field">설명<textarea name="description" maxlength="2000" placeholder="선택">${esc(value ?? '')}</textarea></label>` : '';
+// 서버의 삭제 권한을 아직 넓히지 않았으면 무엇을 실행할지 알려 준다
+async function removeRow(table, id) {
+  try { await write('DELETE', table, undefined, id); }
+  catch (e) { throw me.role === 'admin' ? new Error('지우지 못했어요. supabase/23_삭제권한.sql 을 실행했는지 확인해 주세요.') : e; }
+}
 const actions = {
   async sendReport(el) {
     const week = monday(), sent = approvals.find(a => a.requester === me.id && a.week === week);
@@ -1009,6 +1017,24 @@ const actions = {
     openDialog('휴가를 취소할까요?', '휴가 취소하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p><p class="sub">${period(a.leave_from, a.leave_to)} 휴가가 달력에서 지워지고 결재는 '취소'로 남아요.</p>`, async () => {
       try { await rpc('cancel_leave', { p_id: a.id }); }
       catch (e) { throw e.status === 404 ? new Error('supabase/20_휴가취소.sql 을 먼저 실행해 주세요.') : e; }
+    });
+  },
+  removeApproval(el) {
+    const a = approvalOf(el);
+    const leave = !!events?.some(e => e.approval_id === a.id);
+    openDialog('결재를 삭제할까요?', '삭제하기', `<p>${esc(nameOf(a.requester))} · ${esc(a.title)}</p><p class="sub">기록${a.file_path ? '과 첨부 파일' : ''}이 지워지고 되돌릴 수 없어요.${leave ? ' 달력의 휴가도 함께 지워져요.' : ''}</p>`, async () => {
+      // 기록을 먼저 지운다. 남아 있는 결재의 첨부는 서버가 못 지우게 막는다
+      await removeRow('approvals', a.id);
+      await removeAttachment(a.file_path);
+      return '삭제했어요.';
+    });
+  },
+  removeDaily(el) {
+    const r = daily.find(x => x.id === +el.dataset.id);
+    openDialog('일일 보고를 삭제할까요?', '삭제하기', `<p>${esc(nameOf(r.author))} · ${md(r.day)}</p><p class="sub">지우면 되돌릴 수 없어요.</p>`, async () => {
+      await removeRow('daily_reports', r.id);
+      if (r.author === me.id) { delete draft.daily[r.day]; keepDraft(); }
+      return '삭제했어요.';
     });
   },
   removeNotice(el) {
@@ -1827,13 +1853,16 @@ function dailyParts(body) {
 const dailyValues = (day, sent) => draft.daily[day] ?? (sent ? dailyParts(sent.body) : dailyNew(day));
 const dailyBody = v => DAILY_PARTS.map(([k, label]) => `${label}\n${v[k].trim() || '없음'}`).join('\n\n');
 
+// 일일 보고 지우기: 관리자는 모두, 직원은 최근 7일의 자기 것
+const removeDailyButton = r => me.role === 'admin' || (r.author === me.id && r.day >= ymd(shiftDay(new Date(), -7))) ? `<button class="btn btn-danger" data-act="removeDaily" data-id="${r.id}">삭제</button>` : '';
+
 function dailyCard() {
   const day = ymd(shiftDay(new Date(), -reportDay)), sent = dailyOf(me.id, day);
   return `<section class="card field"><div class="cal-head"><h2>일일 보고</h2>
       <span class="toolbar">${tabButton('reportDay', 0, '오늘', reportDay === 0)}${tabButton('reportDay', 1, '어제', reportDay === 1)}</span></div>
     <p class="sub">${md(day)} · ${sent ? '제출했어요. 고치면 다시 저장돼요.' : '아직 제출하지 않았어요.'}</p>
     <div class="report-fields">${DAILY_PARTS.map(([k, label]) => `<label class="field">${label}<textarea id="daily-${k}" data-daily="${k}" rows="3" maxlength="700">${esc(dailyValues(day, sent)[k])}</textarea></label>`).join('')}</div>
-    <div class="dlg-actions"><button class="btn btn-primary" data-act="sendDaily" data-day="${day}">${sent ? '고쳐서 제출' : '일일 보고 제출'}</button></div></section>`;
+    <div class="dlg-actions">${sent ? removeDailyButton(sent) : ''}<button class="btn btn-primary" data-act="sendDaily" data-day="${day}">${sent ? '고쳐서 제출' : '일일 보고 제출'}</button></div></section>`;
 }
 
 function weeklyCard() {
@@ -1868,11 +1897,12 @@ function teamStatus() {
   const members = people.filter(p => p.active && ((p.role !== 'admin' && p.job_title !== '대표') || found(p)));
   const missing = members.filter(p => !found(p));
   const badge = r => !r ? '<span class="badge b-check">미제출</span>' : byDay ? '<span class="badge b-done">제출</span>' : approvalBadge(r);
+  const removeOf = r => !r ? '' : byDay ? removeDailyButton(r) : canRemoveApproval(r) ? `<button class="btn btn-danger" data-act="removeApproval" data-id="${r.id}">삭제</button>` : '';
   const rows = [...missing, ...members.filter(found)].map(p => {
     const r = found(p);
     return `<li><div class="grow">${esc(p.name)}${r ? newTag(byDay ? 'daily_reports' : 'approvals', r.id) : ''}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></div>
       ${badge(r)}
-      ${r ? `<div class="wide">${reportBody('내용 보기', r.body)}</div>` : ''}</li>`;
+      ${r ? `<div class="wide">${reportBody('내용 보기', r.body)}</div>` : ''}${removeOf(r)}</li>`;
   });
   const kinds = `<div class="toolbar">${tabButton('teamKind', 'day', '일일', byDay)}${tabButton('teamKind', 'week', '주간', !byDay)}</div>`;
   const top = `<section class="card"><div class="cal-head"><h2>${byDay ? md(key) : `${md(key)} 주`}</h2>
@@ -1885,17 +1915,17 @@ function teamStatus() {
       <span class="grow">${esc(p.name)}${found(p) ? newTag(byDay ? 'daily_reports' : 'approvals', found(p).id) : ''}<span class="sub">${esc([p.department, p.job_title].filter(Boolean).join(' · '))}</span></span>${badge(found(p))}</button></li>`);
   return `${kinds}<div class="report-two team">${top}${list(names, '보고할 직원이 없어요.')}</section>
     <section class="card"><div class="cal-head"><h2>${shown ? `${esc(shown.name)} · ${byDay ? '일일 보고' : '주간 보고'}` : '보고 내용'}</h2></div>
-    ${r ? `<p class="pre">${esc(r.body)}</p>` : '<p class="sub">아직 낸 보고가 없어요.</p>'}</section></div>`;
+    ${r ? `<p class="pre">${esc(r.body)}</p><div class="dlg-actions">${removeOf(r)}</div>` : '<p class="sub">아직 낸 보고가 없어요.</p>'}</section></div>`;
 }
 
 function pastReports() {
   const who = manager() && people.some(p => p.id === pastWho) ? pastWho : me.id;
   const items = [
-    ...daily.filter(r => r.author === who).map(r => ({ key: r.day, label: `${md(r.day)} 일일 보고`, body: r.body, badge: '' })),
-    ...(approvals ?? []).filter(a => a.requester === who && a.week).map(a => ({ key: a.week, label: `${md(a.week)} 주 주간 보고`, body: a.body, badge: approvalBadge(a) })),
+    ...daily.filter(r => r.author === who).map(r => ({ key: r.day, label: `${md(r.day)} 일일 보고`, body: r.body, badge: '', remove: removeDailyButton(r) })),
+    ...(approvals ?? []).filter(a => a.requester === who && a.week).map(a => ({ key: a.week, label: `${md(a.week)} 주 주간 보고`, body: a.body, badge: approvalBadge(a), remove: canRemoveApproval(a) ? `<button class="btn btn-danger" data-act="removeApproval" data-id="${a.id}">삭제</button>` : '' })),
   ].sort((a, b) => b.key.localeCompare(a.key)).slice(0, 100);
   return `${manager() ? `<label class="field">직원<select id="pastWho">${people.map(p => option(p.id, p.name, who)).join('')}</select></label>` : ''}
-    <section class="card field">${list(items.map(x => `<li><div class="grow">${reportBody(x.label, x.body)}</div>${x.badge}</li>`), '지난 보고가 없어요.')}</section>`;
+    <section class="card field">${list(items.map(x => `<li><div class="grow">${reportBody(x.label, x.body)}</div>${x.badge}${x.remove}</li>`), '지난 보고가 없어요.')}</section>`;
 }
 
 views.report = () => {
