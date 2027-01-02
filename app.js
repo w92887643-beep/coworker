@@ -1997,7 +1997,17 @@ const readBy = (notice, user) => reads.some(r => r.notice_id === notice.id && r.
 // 확인 단추와 읽음 현황, 관리 단추
 const confirmButton = n => reads && !readBy(n, me.id) && n.created_by !== me.id ? `<button class="btn btn-quiet" data-act="readNotice" data-id="${n.id}" aria-label="${esc(n.title)} 확인">확인</button>` : '';
 const confirming = new Set();
+// 자료실의 '사내 공지에 올리기'로 들어오면 작성 창을 채워 연다 (#notices/new/제목/내용). 저장은 사람이 누른다
+function draftNotice() {
+  const [at, mode, title, body] = location.hash.slice(1).split('/');
+  if (at !== 'notices' || mode !== 'new' || !fresh || loadError || !notices) return;
+  history.replaceState(null, '', '#notices');
+  const read = (text, max) => { try { return decodeURIComponent(text ?? '').slice(0, max); } catch { return ''; } };
+  if (manager()) noticeDialog(null, { title: read(title, 100), body: read(body, 2000), category: '법령' });
+  else toast('공지는 관리자만 올릴 수 있어요.');
+}
 async function openedNotice() {
+  draftNotice();
   if (page() !== 'notices' || !fresh || loadError || document.hidden || !reads) return;
   const n = notices.find(x => x.id === noticeIdInHash());
   if (!n || n.created_by === me.id || readBy(n, me.id) || confirming.has(n.id)) return;
@@ -2071,11 +2081,11 @@ function noticeSections(shown, row) {
   return `<h3 class="group-title notice-group">중요</h3>${card(top)}${rest.length ? `<h3 class="group-title notice-group">최근 공지</h3>${card(rest)}` : ''}`;
 }
 
-function noticeDialog(n) {
-  openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? '', 100)}
-    ${boardReady() ? `<label class="field">분류<select name="category">${NOTICE_KINDS.map(k => option(k, k, n?.category ?? (noticeKind || '일반'))).join('')}</select></label>
+function noticeDialog(n, draft) {
+  openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? draft?.title ?? '', 100)}
+    ${boardReady() ? `<label class="field">분류<select name="category">${NOTICE_KINDS.map(k => option(k, k, n?.category ?? draft?.category ?? (noticeKind || '일반'))).join('')}</select></label>
     <label class="field">중요<select name="pinned">${option('false', '보통', String(!!n?.pinned))}${option('true', '맨 위에 고정', String(!!n?.pinned))}</select></label>` : ''}
-    <label class="field">내용<textarea name="body" maxlength="2000" rows="10" placeholder="선택">${esc(n?.body ?? '')}</textarea></label></div>
+    <label class="field">내용<textarea name="body" maxlength="2000" rows="10" placeholder="선택">${esc(n?.body ?? draft?.body ?? '')}</textarea></label></div>
     ${n && reads ? '<p class="sub">내용을 바꾸면 다시 확인을 받아요.</p>' : ''}`,
     async d => {
       const save = body => n ? write('PATCH', 'notices', body, n.id) : write('POST', 'notices', body);
