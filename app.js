@@ -245,6 +245,8 @@ const manager = () => me.role === 'admin' || me.role === 'lead';
 // 책임자는 자기 과업의 단계를 옮기고 할 일을 나눈다
 const owns = p => !!resources && !!p && p.owner === me.id && !p.archived;
 const ownsOf = t => owns(projects.find(p => p.id === t.project_id));
+// 직원은 참여하는 과업(책임자, 참여자, 할 일을 맡은 사람)에만 할 일과 자료를 올린다(실제 제한은 DB)
+const participates = p => manager() || (!!p && (p.owner === me.id || me.id in (p.members ?? {}) || tasks.some(t => t.project_id === p.id && t.assignee === me.id)));
 const canEdit = t => manager() || t.assignee === me.id || ownsOf(t);
 const canDelete = t => manager() || (t.created_by === me.id && (t.assignee === me.id || ownsOf(t)));
 const nameOf = id => people.find(p => p.id === id)?.name ?? '알 수 없음';
@@ -758,8 +760,8 @@ const option = (value, label, selected) => `<option value="${esc(value)}" ${valu
 const required = (label, name, value, max) => `<label class="field">${label}<input name="${name}" value="${esc(value)}" maxlength="${max}" pattern=".*\\S.*" title="빈칸만으로는 저장할 수 없어요" required></label>`;
 
 function taskDialog(t, stage) {
-  const open = projects.filter(p => !p.archived || p.id === t?.project_id);
-  if (!open.length) return toast(manager() ? '과업을 먼저 만들어 주세요.' : '아직 과업이 없어요. 팀장에게 요청해 주세요.');
+  const open = projects.filter(p => (!p.archived && participates(p)) || p.id === t?.project_id);
+  if (!open.length) return toast(manager() ? '과업을 먼저 만들어 주세요.' : '참여하는 과업이 없어요. 팀장에게 요청해 주세요.');
   // 팀장·관리자와 그 과업의 책임자는 누구에게나 맡길 수 있다
   const whoFor = id => manager() || owns(projects.find(p => p.id === id)) ? people.filter(p => p.active || p.id === t?.assignee) : [me];
   const first = t?.project_id ?? open.find(p => p.id === currentProject()?.id)?.id ?? open[0].id;
@@ -1470,7 +1472,7 @@ const progressBar = p => `<progress max="100" value="${progressOf(p)}" aria-labe
 
 function stageCards(p, own) {
   const names = stagesOf(p), now = stageNow(p);
-  const add = name => p.archived ? '' : `<button class="btn" data-act="addTask" data-stage="${esc(name)}">할 일 추가</button>`;
+  const add = name => p.archived || !participates(p) ? '' : `<button class="btn" data-act="addTask" data-stage="${esc(name)}">할 일 추가</button>`;
   const card = (title, rows, button, cls = '') => `<section class="card ${cls}"><div class="cal-head"><h2>${title}</h2>${button}</div>${list(rows.map(taskRow), '할 일이 없어요.')}</section>`;
   const other = own.filter(t => !names.includes(t.stage));
   const moves = (manager() || owns(p)) && !p.archived ? `<div class="dlg-actions">${now ? `<button class="btn" data-act="moveStage" data-id="${p.id}" data-v="-1">이전 단계로</button>` : ''}
@@ -1548,7 +1550,7 @@ function wideDetail(p, own, { names, now, add, card, other, moves }) {
   const all = names.length
     ? `<div class="grid stage-grid">${names.map((n, i) => card(`${i + 1}. ${esc(n)} ${count(tasksIn(p, n))}`, tasksIn(p, n), add(n), i === now ? 'current' : '')).join('')}
       ${other.length ? card(`단계 없음 ${other.length}`, other, '') : ''}</div>`
-    : `<section class="card field"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`;
+    : `<section class="card field"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived || !participates(p) ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`;
   return `${top}${staffSection(p)}${fold(p, names.length ? '단계별로 보기' : '할 일 전체 보기', all)}`;
 }
 
@@ -1758,10 +1760,11 @@ function projectDetail(p) {
     ${head(esc(p.name), `${p.archived ? '보관 · ' : ''}완료 ${own.filter(t => t.status === 'done').length} / ${own.length}`, manager() ? `<div><button class="btn" data-act="copyProject" data-id="${p.id}">복사</button> <button class="btn" data-act="editProject" data-id="${p.id}">과업 수정</button></div>` : '')}
     ${about ? `<p class="sub">${esc(about)}</p>` : ''}
     ${p.description ? `<p class="sunken pre">${esc(p.description)}</p>` : ''}
+    ${participates(p) ? '' : '<p class="sunken">참여자만 할 일과 자료를 올릴 수 있어요. 필요하면 팀장에게 요청해 주세요.</p>'}
     ${staged || isWide() ? stageCards(p, own) : ''}
     <div class="grid">
-      ${staged || isWide() ? '' : `<section class="card"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`}
-      ${files ? `<section class="card"><div class="cal-head"><h2>자료 ${files.length}</h2><button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button></div>${list(files.map(l => linkRow(l)), '등록한 자료가 없어요.')}</section>` : ''}
+      ${staged || isWide() ? '' : `<section class="card"><div class="cal-head"><h2>할 일 ${own.length}</h2>${p.archived || !participates(p) ? '' : '<button class="btn" data-act="addTask">할 일 추가</button>'}</div>${list(own.map(taskRow), '아직 할 일이 없어요.')}</section>`}
+      ${files ? `<section class="card"><div class="cal-head"><h2>자료 ${files.length}</h2>${participates(p) ? `<button class="btn" data-act="addLink" data-id="${p.id}">자료 추가</button>` : ''}</div>${list(files.map(l => linkRow(l)), '등록한 자료가 없어요.')}</section>` : ''}
     </div>
     ${!comments && me.role === 'admin' ? '<p class="sunken field">설명과 업무 지시를 쓰려면 supabase/08_과업상세.sql 을 먼저 실행해 주세요.</p>' : ''}`;
 }
