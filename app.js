@@ -2003,7 +2003,7 @@ function draftNotice() {
   if (at !== 'notices' || mode !== 'new' || !fresh || loadError || !notices) return;
   history.replaceState(null, '', '#notices');
   const read = (text, max) => { try { return decodeURIComponent(text ?? '').slice(0, max); } catch { return ''; } };
-  if (manager()) noticeDialog(null, { title: read(title, 100), body: read(body, 2000), category: '법령' });
+  if (manager()) noticeDialog(null, { title: read(title, 100), body: read(body, 30000), category: '법령' });
   else toast('공지는 관리자만 올릴 수 있어요.');
 }
 async function openedNotice() {
@@ -2025,6 +2025,55 @@ const noticeRow = n => `<li><div class="grow"><a class="notice-pick" href="#noti
 // 공지 속 https 주소는 눌러서 갈 수 있게
 const linked = text => esc(text).replace(/https:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
 
+// 상대편에 없는 말에만 표시한다 (두 글에 공통인 낱말 순서를 찾아 빼고 남는 것)
+function marked(text, other) {
+  const a = text.split(' '), b = other.split(' ');
+  const run = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--) run[i][j] = a[i] === b[j] ? run[i + 1][j + 1] + 1 : Math.max(run[i + 1][j], run[i][j + 1]);
+  const same = new Set();
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (a[i] === b[j]) { same.add(i); i++; j++; }
+    else if (run[i + 1][j] >= run[i][j + 1]) i++;
+    else j++;
+  }
+  let out = '', open = false;
+  a.forEach((word, i) => {
+    if (open && same.has(i)) { out += '</mark>'; open = false; }
+    out += i ? ' ' : '';
+    if (!open && !same.has(i)) { out += '<mark>'; open = true; }
+    out += esc(word);
+  });
+  return open ? out + '</mark>' : out;
+}
+// 자료실이 올린 글의 '기존/변경' 줄은 좌우 표로, '- 이름 주소' 줄은 접어 둔 첨부파일 목록으로 보여 준다
+function noticeBody(text) {
+  const lines = text.split('\n'), out = [];
+  const pair = i => lines[i]?.startsWith('▷ ') && lines[i + 1]?.startsWith('  기존: ') && lines[i + 2]?.startsWith('  변경: ');
+  const file = i => /^- (.+) (https:\/\/\S+)$/.exec(lines[i] ?? '');
+  let plain = [];
+  const flush = () => { if (plain.length) out.push(linked(plain.join('\n'))); plain = []; };
+  for (let i = 0; i < lines.length;) {
+    if (pair(i)) {
+      flush();
+      let rows = '', article = '';
+      for (; pair(i); i += 3) {
+        const head = lines[i].slice(2), before = lines[i + 1].slice(6), after = lines[i + 2].slice(6);
+        if (head !== article) rows += `<tr class="art"><th colspan="2">${esc(article = head)}</th></tr>`;
+        rows += `<tr><td>${marked(before, after)}</td><td>${marked(after, before)}</td></tr>`;
+      }
+      out.push(`<table class="compare"><thead><tr><th>기존</th><th>변경</th></tr></thead><tbody>${rows}</tbody></table>`);
+    } else if (file(i)) {
+      flush();
+      const items = [];
+      for (let m; (m = file(i)); i++) items.push(`<li><a href="${esc(m[2])}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a></li>`);
+      out.push(`<details class="files"><summary>첨부파일 ${items.length}개</summary><ul>${items.join('')}</ul></details>`);
+    } else plain.push(lines[i++]);
+  }
+  flush();
+  return out.join('');
+}
+
 function noticeDetail(n) {
   let status = '';
   if (reads && manager()) {
@@ -2037,7 +2086,7 @@ function noticeDetail(n) {
     + (manager() ? `<button class="btn btn-danger" data-act="removeNotice" data-id="${n.id}" aria-label="${esc(n.title)} 삭제">삭제</button>` : '');
   return `<div class="reading"><p><a href="#notices">공지 목록으로</a></p>
     <article class="card field notice-view">${noticeBadge(n)}<h1>${esc(n.title)}${newTag('notices', n.id)}</h1><p class="sub">${esc(noticeWho(n))}</p>
-      <div class="notice-body pre">${n.body ? linked(n.body) : '<span class="sub">내용이 없어요.</span>'}</div>
+      <div class="notice-body pre">${n.body ? noticeBody(n.body) : '<span class="sub">내용이 없어요.</span>'}</div>
       ${status}${buttons ? `<div class="dlg-actions">${buttons}</div>` : ''}</article></div>`;
 }
 
@@ -2088,7 +2137,7 @@ function noticeDialog(n, draft) {
   openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? draft?.title ?? '', 100)}
     ${boardReady() ? `<label class="field">분류<select name="category">${NOTICE_KINDS.map(k => option(k, k, n?.category ?? draft?.category ?? (noticeKind || '일반'))).join('')}</select></label>
     <label class="field">중요<select name="pinned">${option('false', '보통', String(!!n?.pinned))}${option('true', '맨 위에 고정', String(!!n?.pinned))}</select></label>` : ''}
-    <label class="field">내용<textarea name="body" maxlength="2000" rows="10" placeholder="선택">${esc(n?.body ?? draft?.body ?? '')}</textarea></label></div>
+    <label class="field">내용<textarea name="body" maxlength="30000" rows="10" placeholder="선택">${esc(n?.body ?? draft?.body ?? '')}</textarea></label></div>
     ${n && reads ? '<p class="sub">내용을 바꾸면 다시 확인을 받아요.</p>' : ''}`,
     async d => {
       const save = body => n ? write('PATCH', 'notices', body, n.id) : write('POST', 'notices', body);

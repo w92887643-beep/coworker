@@ -694,3 +694,13 @@ a.notice-pick:hover { color: var(--accent); }
 .notice-group + .card.field { margin-top: 0; }
 /* PC: 공지 상세는 목록처럼 화면 너비에 맞춘다 */
 @media (min-width: 768px) { .reading > .card.notice-view { max-width: none; } }
+/* 법령 공지: 기존 ↔ 변경 표와 첨부파일 */
+.notice-body .compare { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 8px 0; white-space: normal; }
+.notice-body .compare th, .notice-body .compare td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.notice-body .compare thead th { background: var(--fill-strong); text-align: center; }
+.notice-body .compare .art th { background: var(--fill); }
+.notice-body mark { background: var(--warning-soft); color: var(--warning); }
+.notice-body .files { margin: 4px 0; white-space: normal; }
+.notice-body .files summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.notice-body .files ul { margin: 4px 0 0; padding-left: 18px; }
+.notice-body .files li { margin: 6px 0; }
