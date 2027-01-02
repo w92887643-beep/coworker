@@ -2029,8 +2029,9 @@ function noticeDetail(n) {
 }
 
 // ----- 게시판 -----
-const NOTICE_KINDS = ['일반', '안전', '행사'];
-const KIND_BADGE = { 일반: 'b-doing', 안전: 'b-check', 행사: 'b-done' };
+const NOTICE_KINDS = ['일반', '업무', '안전', '법령', '행사'];
+const KIND_BADGE = { 일반: 'b-plain', 업무: 'b-doing', 안전: 'b-check', 법령: 'b-law', 행사: 'b-done' };
+const unreadNotice = n => !!reads && n.created_by !== me.id && !readBy(n, me.id);
 // 15_공지게시판.sql 적용 전에는 분류·중요 칸이 없다. 공지가 하나도 없으면 알 수 없어 적용한 것으로 본다
 const boardReady = () => !notices?.length || notices[0].category !== undefined;
 let noticeKind = '';
@@ -2050,13 +2051,25 @@ views.notices = () => {
   if (picked) return noticeDetail(picked);
   const ready = boardReady();
   const shown = newestFirst(notices).filter(n => !noticeKind || n.category === noticeKind).sort((a, b) => !!b.pinned - !!a.pinned);
-  const tabs = ready ? `<div class="toolbar">${['', ...NOTICE_KINDS].map(k => `<button class="btn" data-act="noticeKind" data-v="${k}" aria-pressed="${noticeKind === k}">${k || '전체'}</button>`).join('')}</div>` : '';
-  const row = n => `<li class="notice-row ${n.pinned ? 'pinned' : ''}">${noticeBadge(n)}<a class="notice-pick grow" href="#notices/${n.id}">${esc(n.title)}${newTag('notices', n.id)}</a>
+  // 분류 단추: 글 수와, 아직 안 읽은 수(빨간 동그라미)
+  const tab = k => {
+    const own = notices.filter(n => !k || n.category === k), unread = own.filter(unreadNotice).length;
+    return `<button class="btn" data-act="noticeKind" data-v="${k}" aria-pressed="${noticeKind === k}">${k || '전체'}<small class="kind-total">${own.length}</small>${unread ? `<span class="kind-unread" aria-label="안 읽음 ${unread}">${unread}</span>` : ''}</button>`;
+  };
+  const tabs = ready ? `<div class="toolbar kinds">${['', ...NOTICE_KINDS].map(tab).join('')}</div>` : '';
+  const row = n => `<li class="notice-row ${n.pinned ? 'pinned' : ''} ${unreadNotice(n) ? 'unread' : ''}">${noticeBadge(n)}<a class="notice-pick grow" href="#notices/${n.id}">${esc(n.title)}${newTag('notices', n.id)}</a>
     <span class="sub notice-meta">${esc([noticeWho(n), readState(n)].filter(Boolean).join(' · '))}</span></li>`;
   return head('공지', '<span class="desc">제목을 누르면 내용을 볼 수 있어요</span>', manager() ? '<button class="btn btn-primary" data-act="addNotice">공지 쓰기</button>' : '') + tabs +
     (!ready && me.role === 'admin' ? '<p class="sunken">분류와 중요 표시를 쓰려면 supabase/15_공지게시판.sql 을 먼저 실행해 주세요.</p>' : '') +
-    `<section class="card field"><ul class="rows">${shown.length ? shown.map(row).join('') : '<li class="sub">공지가 없어요.</li>'}</ul></section>`;
+    noticeSections(shown, row);
 };
+// 중요 공지는 따로 묶어 맨 위에 둔다
+function noticeSections(shown, row) {
+  const card = items => `<section class="card field"><ul class="rows">${items.length ? items.map(row).join('') : '<li class="sub">공지가 없어요.</li>'}</ul></section>`;
+  const top = shown.filter(n => n.pinned), rest = shown.filter(n => !n.pinned);
+  if (!top.length) return card(rest);
+  return `<h3 class="group-title notice-group">중요</h3>${card(top)}${rest.length ? `<h3 class="group-title notice-group">최근 공지</h3>${card(rest)}` : ''}`;
+}
 
 function noticeDialog(n) {
   openDialog(n ? '공지 수정' : '공지 쓰기', n ? '저장' : '올리기', `<div class="group">${required('제목', 'title', n?.title ?? '', 100)}
@@ -2068,7 +2081,11 @@ function noticeDialog(n) {
       const save = body => n ? write('PATCH', 'notices', body, n.id) : write('POST', 'notices', body);
       const body = { ...d, ...(d.pinned && { pinned: d.pinned === 'true' }) };
       // 15번 SQL 을 아직 실행하지 않은 서버면 제목과 내용만 저장한다
-      const row = await save(body).catch(e => { if (e.code !== 'PGRST204') throw e; return save({ title: d.title, body: d.body }); });
+      const row = await save(body).catch(e => {
+        if (e.code === '23514') throw new Error('새 분류를 쓰려면 supabase/24_공지분류.sql 을 먼저 실행해 주세요.');
+        if (e.code !== 'PGRST204') throw e;
+        return save({ title: d.title, body: d.body });
+      });
       if (!n) notify('notice', row.id);
     });
 }

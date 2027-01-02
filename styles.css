@@ -6,7 +6,7 @@
   --text: #1d1d1f; --text-muted: #636368;
   --accent: #0066d6; --link: #0066d6; --accent-hover: #0059bd; --on-accent: #ffffff;
   --success: #1a6e33; --success-soft: #e2f5e7; --warning: #855400; --warning-soft: #fdf0d2;
-  --danger: #c4251c; --danger-soft: #fdeae8; --info: #0058b8; --info-soft: #e5f0fd;
+  --danger: #c4251c; --danger-soft: #fdeae8; --info: #0058b8; --info-soft: #e5f0fd; --law: #6a35a8; --law-soft: #f1e8fb;
   /* 일정 달력의 직원 원. 흰 글자가 읽히는 색 */
   --who-0: #2f5d8c; --who-1: #3d6b52; --who-2: #9a4b2f; --who-3: #564a9e; --who-4: #96476a; --who-5: #86601f; --who-6: #1f6f78; --who-7: #7a3b3b; --who-team: #5e5e5e; --on-who: #ffffff;
   --tile-report: #34a853; --tile-approval: #af52de; --tile-home: #007aff; --tile-notices: #00a3a3; --tile-schedule: #ff453a; --tile-projects: #ff9500; --tile-admin: #5856d6;
@@ -27,7 +27,7 @@
     --text: #f5f5f7; --text-muted: #a9a9ae;
     --accent: #0a6cdc; --link: #6db3ff; --accent-hover: #1a7cec;
     --success: #6fdc8c; --success-soft: #1d3a27; --warning: #ffcc66; --warning-soft: #40321a;
-    --danger: #ff8a82; --danger-soft: #4a2523; --info: #82bfff; --info-soft: #1c3350;
+    --danger: #ff8a82; --danger-soft: #4a2523; --info: #82bfff; --info-soft: #1c3350; --law: #c9a6f2; --law-soft: #36264d;
     --header: #141a2b; --th: #353539; --select: #22344f;
     --overlay: rgb(0 0 0 / 0.5);
   }
@@ -681,3 +681,14 @@ a.notice-pick:hover { color: var(--accent); }
   .split > .card > .cal .whos { flex-wrap: nowrap; gap: 2px; overflow: hidden; }
   .split > .card > .cal .who { width: 20px; height: 20px; font-size: var(--text-xs); }
 }
+
+/* 공지 분류: 단추의 글 수·안 읽은 수, 분류 색, 안 읽은 글은 굵게 */
+.b-plain { color: var(--text-muted); background: var(--fill-strong); }
+.b-law { color: var(--law); background: var(--law-soft); }
+.toolbar.kinds { flex-wrap: wrap; }
+.kind-total { margin-left: 5px; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.kind-unread { margin-left: 5px; min-width: 17px; padding: 0 4px; border-radius: var(--radius-full); background: var(--danger); color: var(--surface); font-size: var(--text-xs); font-weight: 700; line-height: 17px; }
+.rows li.notice-row a.notice-pick { font-weight: 400; }
+.rows li.notice-row.unread a.notice-pick { font-weight: 700; }
+.notice-group { margin: 18px 2px 6px; }
+.notice-group + .card.field { margin-top: 0; }
